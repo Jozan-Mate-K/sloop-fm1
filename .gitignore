@@ -14,3 +14,4 @@ graphify-out/*
 graphify-out/cache/*
 !graphify-out/cache/semantic/
 .claude/branches/
+.venv/

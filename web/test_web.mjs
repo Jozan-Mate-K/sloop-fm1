@@ -34,7 +34,7 @@ const E = vm.runInNewContext(proto + `
    CHOP, chopNovelty, chopHits, chopSnap, chopGrid, chopEqual, chopList, chopPick, chopFit, chopZones, wavFile, zipStore, crc32,
    UP, bank, capturePatch, auditionPatch, startWatch, libraryFile, readLibraryFile, paramKeys, patternFromSteps, stepsFromPattern, upName,
    mixer, GM_DRUM, drumName, parseNotes, fmtValue, F, DRUM_LANES, LV_NAMES, emptyDrum, lockable, MICRO, FC, fillGet, fillSet, pack7, unpack7,
-   loudDb, matchGains, withGain, LEVEL_MIN, backupCapture, backupRestore, backupObjects, b64enc, b64dec, FM6, KIT, kitPad, kitZones, kitLen, kitBytes, kitFit, kitSplit, kitLaneOf, kitPlace, zipRead, ROLL, SMF, ARR, mockSettings, fm6CartWrite, fm6CartPreset, fm6CartSlots, fm6CartPresets, DSYN, DSYN_MOCK_NAMES, DSYN_MOCK_KITS, SetGate, bkProjFormat, bkDevFormat, bkFwAtLeast, THEME, FM1_PORT_ED: FM1_PORT, fm1Ports, LOOP, LIVE, LVX, SONGF, songCapture, songLoad, songObjects })`,
+   loudDb, matchGains, withGain, LEVEL_MIN, backupCapture, backupRestore, backupObjects, b64enc, b64dec, FM6, KIT, kitPad, kitZones, kitLen, kitBytes, kitFit, kitSplit, kitLaneOf, kitPlace, zipRead, ROLL, SMF, ARR, mockSettings, fm6CartWrite, fm6CartPreset, fm6CartSlots, fm6CartPresets, DSYN, DSYN_MOCK_NAMES, DSYN_MOCK_KITS, SetGate, bkProjFormat, bkDevFormat, bkFwAtLeast, THEME, FM1_PORT_ED: FM1_PORT, fm1Ports, LOOP, LIVE, LVX, SONGF, songCapture, songLoad, songObjects, KM, BK })`,
 { setTimeout, clearTimeout, setInterval, clearInterval, console, TextEncoder, TextDecoder, Blob, Response, DecompressionStream });
 
 async function editorMock() {
@@ -570,7 +570,7 @@ async function editorV9() {
   /* the device: FM6_LIST / GET / PUT / ERASE */
   const { m, rq, done } = attachMock({});
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.proto === 12 && info.nengines === 12 && info.engines[9] === "FM6", "v9: INFO ends with 12 (v12 includes v9), FM6 is engine 9");
+  ok(info.proto === 13 && info.nengines === 12 && info.engines[9] === "FM6", "v9: INFO ends with 12 (v12 includes v9), FM6 is engine 9");
   const L = E.parse[C.FM6_LIST](await rq(E.req.fm6List()));
   if (!(L.factory === 8 && L.bank === 27 && L.slots.length === 35)) console.log("  FM6_LIST", L.factory, L.bank, L.slots.length, js(L.slots.slice(0, 10)));
   ok(L.factory === 8 && L.bank === 27 && L.slots.length === 35 && L.slots[0].used, "v9: FM6_LIST: 8 factory patches, 27 bank slots");
@@ -606,7 +606,7 @@ async function editorBackup() {
   const info = E.parse[C.INFO](await rq(E.req.info()));
   ok(info.proto >= 6, "backup: INFO protocol v6 or later");
   const ec = readFileSync(join(HERE, "../firmware/src/editor.c"), "utf8");
-  ok(/ED_BK_IDS\[\] = \{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 32, 33, 34, 35\}/.test(ec) && E.backupObjects && [10, 11].every((id) => ec.includes(`id == ${id}u`)),
+  ok(/ED_BK_IDS\[\] = \{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 32, 33, 34, 35\}/.test(ec) && E.backupObjects && [10, 11].every((id) => ec.includes(`id == ${id}u`)),
     "backup: the object ids == editor.c ED_BK_IDS (35: USR4, 9: SYN kits, 10: MIDI LEARN, 11: theme)");
   await rq(E.req.upStore(3, "BACKUP ME"));
   await rq(E.req.project(1, 2), { timeout: 4000, retries: 0 });
@@ -643,7 +643,7 @@ async function editorV5() {
   const C = E.CMD;
   const { m, rq, ev, done } = attachMock({ watchMs: 1000 });
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.proto === 12 && /SLOOP/.test(info.version) && info.pcount === 71 && info.gcount === 50 && info.pe0 === 63, "v5..v12: INFO ends with the protocol version (12: LIVE); 50 globals (2.5: drum DLY; 2.6: GLO > MIDI, TEXTURE, BEND; 2.7: FX CH, DR MAP, REMOTE, CLK OUT; 2.7.2: FX FADE)");
+  ok(info.proto === 13 && /SLOOP/.test(info.version) && info.pcount === 71 && info.gcount === 50 && info.pe0 === 63, "v5..v12: INFO ends with the protocol version (12: LIVE); 50 globals (2.5: drum DLY; 2.6: GLO > MIDI, TEXTURE, BEND; 2.7: FX CH, DR MAP, REMOTE, CLK OUT; 2.7.2: FX FADE)");
   /* the firmware says the same: ED_DRUM_STEP is command 33, INFO sends 5, P_CHORD / the master globals as the mock has them */
   const ec = readFileSync(join(HERE, "../firmware/src/editor.c"), "utf8"), pc = readFileSync(join(HERE, "../firmware/src/params.c"), "utf8");
   const en = (/enum \{ ED_INFO = 1,([^}]*)\}/.exec(ec) || [])[1] || "";
@@ -654,7 +654,7 @@ async function editorV5() {
     && names.indexOf("ED_MICRO_GET") + 1 === C.MICRO_GET && names.indexOf("ED_MICRO_SET") + 1 === C.MICRO_SET
     && names.indexOf("ED_FILL_GET") + 1 === C.FILL_GET && names.indexOf("ED_FILL_SET") + 1 === C.FILL_SET
     && /ED_FM6_GET = 68, ED_FM6_PUT, ED_FM6_LIST, ED_FM6_ERASE/.test(ec) && C.FM6_GET === 68 && C.FM6_ERASE === 71
-    && /#define ED_PROTO 12u/.test(ec) && /ed_b\(ED_PROTO\);/.test(ec)
+    && /#define ED_PROTO 13u/.test(ec) && /ed_b\(ED_PROTO\);/.test(ec)
     && /enum \{ ED_DSYN_LIST = 72, ED_DSYN_GET, ED_DSYN_PUT, ED_DSYN_STORE, ED_DSYN_PLAY \};/.test(readFileSync(join(HERE, "../firmware/src/editor_dsyn.c"), "utf8"))
     && C.DSYN_LIST === 72 && C.DSYN_PLAY === 76, "v5..v12: command numbers and INFO == editor.c / editor_dsyn.c");
   const enumNames = (id) => (new RegExp(`${id}\\[\\] = \\{([^}]*)\\}`).exec(pc) || [])[1].split(",").map((x) => x.trim().replace(/"/g, ""));
@@ -724,7 +724,7 @@ async function editorV7() {
   const C = E.CMD;
   const { m, rq, ev, done } = attachMock({ watchMs: 1000 });
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.proto === 12, "v7: INFO ends with 12 (v12 includes v7)");
+  ok(info.proto === 13, "v7: INFO ends with 12 (v12 includes v7)");
   /* the lockable set == seq.c p_lockable (the ids as core.h names them) */
   const sc = readFileSync(join(HERE, "../firmware/src/seq.c"), "utf8"), ch = readFileSync(join(HERE, "../firmware/src/core.h"), "utf8");
   const ids = {}; let n = 0;
@@ -789,7 +789,7 @@ async function editorV8() {
   const C = E.CMD;
   const { m, rq, ev, done } = attachMock({ watchMs: 1000 });
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.proto === 12, "v8: INFO ends with 12 (v12 includes v8)");
+  ok(info.proto === 13, "v8: INFO ends with 12 (v12 includes v8)");
   /* the condition codes == core.h FC_*; the bit layout of a 2-bit step field */
   const ch = readFileSync(join(HERE, "../firmware/src/core.h"), "utf8"), sc = readFileSync(join(HERE, "../firmware/src/seq.c"), "utf8");
   ok(/enum \{ FC_NORM, FC_FILL, FC_NOFILL \}/.test(ch) && /uint8_t fill\[NSTEP \/ 4\];/.test(ch)
@@ -1243,7 +1243,7 @@ async function editorLivePage() {
   const info = E.parse[C.INFO](await rq(E.req.info()));
   let s = await live(L.STATE);
   const raw = await rq(E.req.live(L.STATE));
-  ok(info.proto === 12 && raw.length === 50 && s.pro && s.master === -1 && s.dtw.length === 16 && s.dtw[0].tune === 0 && !s.playing && s.ready === 1 && s.tracks.length === 4 && s.bpm === m.state.g[0] && s.sec === -1 && s.fx === -1,
+  ok(info.proto === 13 && raw.length === 50 && s.pro && s.master === -1 && s.dtw.length === 16 && s.dtw[0].tune === 0 && !s.playing && s.ready === 1 && s.tracks.length === 4 && s.bpm === m.state.g[0] && s.sec === -1 && s.fx === -1,
     "live page: the state (50 bytes as editor_live.c): stopped, 4 tracks, BPM, no section, no effect, A stored, the master on its knob, the pads as the kit");
   s = await live(L.PLAY, 1);
   ok(s.playing && m.state.playing, "live page: PLAY plays");
@@ -1339,6 +1339,65 @@ function editorLivePro() {
 }
 
 /* ------------------------------------- SLOOP 2.7: a song as one file (the LIVE playlist) --- */
+/* v13 (fork): KNOB MACROS, the punch-in FX lanes, and their backup objects 12..18 (firmware editor_kmac.c, editor.c) */
+async function editorV13() {
+  const C = E.CMD, ec = readFileSync(join(HERE, "../firmware/src/editor.c"), "utf8"), kc = readFileSync(join(HERE, "../firmware/src/editor_kmac.c"), "utf8");
+  ok(C.KMAC === 78 && C.KMAC_POS === 79 && C.FXA === 80 && /#define ED_KMAC 78u/.test(kc) && /#define ED_KMAC_POS 79u/.test(kc) && /#define ED_FXA 80u/.test(kc)
+    && /#include "editor_kmac.c"/.test(ec) && /ed_kmac_handle\(cmd, a, na\)/.test(ec) && /c == 126u \? FXA_CLEAR : FXA_EMPTY/.test(kc),
+    "v13: KMAC 78, KMAC_POS 79, FXA 80 == editor_kmac.c; FLUSH 126, EMPTY 127");
+  const { m, rq, done } = attachMock({ watchMs: 1000 });
+  const info = E.parse[C.INFO](await rq(E.req.info()));
+  let k = E.parse[C.KMAC](await rq(E.req.kmac(1)));
+  const off = k.track === 1 && k.macros.length === 4 && k.macros.every((x) => x.pos === 0 && x.t.every((y) => y.id === -1 && y.amt === 0));
+  k = E.parse[C.KMAC](await rq(E.req.kmacSet(1, 2, 1, 5, -40)));
+  const set = k.macros[2].t[1].id === 5 && k.macros[2].t[1].amt === -40 && k.macros[2].t[0].id === -1;
+  k = E.parse[C.KMAC_POS](await rq(E.req.kmacPos(1, 2, 200)));
+  const pos = k.macros[2].pos === 127 && k.macros[2].t[1].amt === -40;
+  k = E.parse[C.KMAC](await rq(E.req.kmacSet(1, 2, 1, -1, 30)));
+  ok(info.proto === 13 && off && set && pos && k.macros[2].t[1].id === -1 && k.macros[2].t[1].amt === 0,
+    "v13: KMAC reads a track's 4 macros; a target with its amount, a position (clamped), a target off (amount 0)");
+  const cells = new Array(64).fill(E.KM.EMPTY); cells[0] = 3; cells[4] = E.KM.FLUSH; cells[8] = 99;
+  let f = E.parse[C.FXA](await rq(E.req.fxa(2, 0, cells)));
+  const w = f.rc === 0 && f.on && f.cells[0] === 3 && f.cells[4] === E.KM.FLUSH && f.cells[8] === E.KM.EMPTY;
+  const sec = E.parse[C.FXA](await rq(E.req.fxa(2, 3, cells)));             /* section C: empty */
+  m.state.playing = true;
+  const busy = E.parse[C.FXA](await rq(E.req.fxa(1, 1)));
+  m.state.playing = false;
+  f = E.parse[C.FXA](await rq(E.req.fxa(1, 0)));
+  ok(w && sec.rc === 2 && busy.rc === 3 && f.rc === 0 && !f.on && f.cells.every((c) => c === E.KM.EMPTY),
+    "v13: FXA writes the loop's lane (an unknown cell: empty); an empty section: rc 2; a section while playing: rc 3; clear");
+  /* backup: 12..18 only when there; each restored after its own object */
+  const A = await E.backupCapture(rq, info);
+  m.state.side.set(12, Uint8Array.from([1, 2, 3])); m.state.side.set(13, Uint8Array.from([4, 5])); m.state.side.set(17, Uint8Array.from([6]));
+  const B = await E.backupCapture(rq, info);
+  m.state.side.clear();
+  await E.backupRestore(rq, JSON.parse(JSON.stringify(B)));
+  const r = E.BK.RESTORE, after = (x, y) => r.indexOf(x) > r.indexOf(y);
+  ok(!A.objects.some((o) => o.id >= 12 && o.id <= 18) && js(B.objects.filter((o) => o.id >= 12 && o.id <= 18).map((o) => o.id)) === js([12, 13, 17])
+    && js(Array.from(m.state.side.get(12))) === js([1, 2, 3]) && js(Array.from(m.state.side.get(13))) === js([4, 5]) && m.state.side.get(17)[0] === 6
+    && after(12, 0) && after(13, 2) && after(16, 5) && after(17, 6) && after(18, 7),
+    "v13: a backup holds the side records and bank tails (12..18, only when there); a restore puts each back after its own object");
+  done();
+  /* a v12 device: no KMAC / FXA, a v13 backup still restores (12..18 skipped) */
+  const old = attachMock({ v12: true, watchMs: 1000 });
+  const oi = E.parse[C.INFO](await old.rq(E.req.info()));
+  let none = false;
+  try { await old.rq(E.req.kmac(0), { retries: 0 }); } catch (e) { none = true; }
+  let restored = true;
+  try { await E.backupRestore(old.rq, JSON.parse(JSON.stringify(B))); } catch (e) { restored = false; }
+  ok(oi.proto === 12 && none && restored, "v13: a v12 device has no KMAC; a v13 backup restores onto it (12..18 skipped)");
+  old.done();
+  /* a song file carries the loop's and the sections' side records */
+  const s2 = attachMock({ watchMs: 1000 });
+  const si = E.parse[C.INFO](await s2.rq(E.req.info()));
+  s2.m.state.side.set(12, Uint8Array.from([7])); s2.m.state.side.set(13, Uint8Array.from([8]));
+  const song = await E.songCapture(s2.rq, si, "x");
+  s2.m.state.side.clear();
+  await E.songLoad(s2.rq, song);
+  ok(song.objects.some((o) => o.id === 12) && song.objects.some((o) => o.id === 13) && s2.m.state.side.get(12)[0] === 7 && s2.m.state.side.get(13)[0] === 8,
+    "v13: a song file holds the loop's and section A's FX lane and macros; loading it puts them back");
+  s2.done();
+}
 async function editorSongFile() {
   const { m, rq, done } = attachMock({ watchMs: 1000 });
   const info = E.parse[E.CMD.INFO](await rq(E.req.info()));
@@ -1795,6 +1854,7 @@ await editorTheme();
 await editorLivePage();
 editorLivePro();
 await editorSongFile();
+await editorV13();
 editorTabs();
 editorIcons();
 samplesMatch();

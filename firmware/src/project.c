@@ -603,11 +603,11 @@ static uint32_t kmside_sum(const kmside_t *s) { return side_hash(s->magic, (cons
  * working ones and their positions), attached when either has something (else the object is byte-identical to
  * before); the snapshot taken with the IRQ off (the ISR writes the working lane, a section played the macros), the
  * sums after; disarmed after the save */
-static int st_save_fx(uint32_t obj, const uint8_t *cells, uint32_t on, const kmac_tab_t *m, const void *src, uint32_t len)
+/* *s = a side record of a lane (on: it has content) and macros (m: a section's, 0: the working ones and their
+ * positions), the sums set: nonzero when either has something. Also the editor's backup objects 12..16 (v13) */
+UI_SMALL static uint32_t side_make(projside_t *s, const uint8_t *cells, uint32_t on, const kmac_tab_t *m)
 {
-    projside_t *s = &side_pout;
     uint32_t i, any = on;
-    int rc;
     memset(s->km.pos, 0, sizeof s->km.pos);
     fm1_irq_off();                                  /* (the snapshot only: the sums after) */
     memcpy(s->fx.cells, cells, FXA_MAX);
@@ -615,7 +615,6 @@ static int st_save_fx(uint32_t obj, const uint8_t *cells, uint32_t on, const kma
         s->km.m = *m;
     else
         kmac_put(&s->km.m), memcpy(s->km.pos, kmac_pos, sizeof s->km.pos);
-    fxside_rev = fxa.rev;
     fm1_irq_on();
     s->fx.magic = on ? FXSIDE_MAGIC : 0u;           /* (no lane: never a stale one) */
     s->fx.sum = fxside_sum(&s->fx);
@@ -623,7 +622,14 @@ static int st_save_fx(uint32_t obj, const uint8_t *cells, uint32_t on, const kma
         any |= s->km.m.t[i / (KM_N * 2u)].c[i % (KM_N * 2u)];
     s->km.magic = KMSIDE_MAGIC;
     s->km.sum = kmside_sum(&s->km);
-    if (any) {
+    return any;
+}
+static int st_save_fx(uint32_t obj, const uint8_t *cells, uint32_t on, const kmac_tab_t *m, const void *src, uint32_t len)
+{
+    projside_t *s = &side_pout;
+    int rc;
+    fxside_rev = fxa.rev;                           /* (before the snapshot: a change during it is saved next time) */
+    if (side_make(s, cells, on, m)) {
         st_side = s;
         st_side_len = sizeof *s;
     }
@@ -660,6 +666,62 @@ static void fx_side_read(uint32_t slot)             /* a section's lane and macr
     if (on & 2u)                                    /* (checked target by target when played: kmac_get) */
         kmac_slot[slot] = s.km.m;
     fm1_irq_on();
+}
+
+/* (v13) the editor's backup of a side record: which 0 the working lane, macros and positions, 1..4 section A..D's.
+ * side_ed_get: *s built from RAM (as a save would write it), 0 when there is nothing. side_ed_put: a record from a
+ * backup (n 0: none), its sums checked, into RAM, then its project object written again with it (a section stored;
+ * the working one: the autosave writes it). rc as BK_PUT's */
+UI_SMALL static int project_used(uint32_t slot);
+UI_SMALL static uint32_t side_ed_get(uint32_t which, projside_t *s)
+{
+    if (!which)
+        return side_make(s, fx_live, fxa.on, 0);
+    which = (which - 1u) & 3u;
+    return project_used(which) ? side_make(s, fx_slot[which], (fxa.slot_on >> which) & 1u, &kmac_slot[which]) : 0u;
+}
+UI_SMALL static uint32_t side_ed_put(uint32_t which, const projside_t *s, uint32_t n)
+{
+    uint32_t on = 0, i;
+    if (song.playing || transport_req)
+        return 3;
+    if (n && n != sizeof *s && n != sizeof s->fx)       /* (72: a lane-only record, as 2.8.5 wrote it) */
+        return 2;
+    if (n) {
+        on = (s->fx.magic == FXSIDE_MAGIC && fxside_sum(&s->fx) == s->fx.sum) |
+             (n == sizeof *s && s->km.magic == KMSIDE_MAGIC && kmside_sum(&s->km) == s->km.sum) << 1;
+        if (!on)
+            return 2;
+    }
+    if (!which) {
+        fm1_irq_off();
+        if (on & 1u)
+            memcpy(fx_live, s->fx.cells, FXA_MAX);
+        fxa.on = (uint8_t)(on & 1u);
+        fxa_reset();
+        for (i = 0; i < NTRK; i++)
+            kmac_clear(i);
+        if (on & 2u) {
+            for (i = 0; i < sizeof kmac_pos; i++)
+                (&kmac_pos[0][0])[i] = (uint8_t)clamp((&s->km.pos[0][0])[i], 0, 127);
+            kmac_get(&s->km.m);
+        }
+        fm1_irq_on();
+        return 0;
+    }
+    which = (which - 1u) & 3u;
+    fm1_irq_off();
+    fxa_drop(which);
+    if (on & 1u) {
+        memcpy(fx_slot[which], s->fx.cells, FXA_MAX);
+        fxa.slot_on |= (uint8_t)(1u << which);
+    }
+    if (on & 2u)
+        kmac_slot[which] = s->km.m;
+    fm1_irq_on();
+    if (!project_used(which))
+        return 0;                                       /* (an empty section: nothing to write it with) */
+    return !flash_ok || st_save_slot(which, &proj_slot[which], sizeof proj_slot[which]) ? 4u : 0u;
 }
 
 UI_SMALL static void proj_fetch(uint32_t slot)

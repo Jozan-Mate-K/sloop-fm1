@@ -743,6 +743,14 @@
   .lvptab { padding: 4px 10px; }
   #lv .lvptab[aria-selected="true"] { background: var(--c); color: #000; }
   .lvxgrp { margin-top: 8px; }
+  .kmtgt { display: inline-flex; align-items: flex-end; gap: 4px; }
+  .fxagrid { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; margin-top: 8px; }
+  .fxacell { min-width: 0; height: 26px; padding: 0; border-radius: 3px; }
+  .fxacell.beat { box-shadow: inset 2px 0 0 var(--line); }
+  .fxacell.bar { box-shadow: inset 3px 0 0 var(--c); }
+  .fxacell.flush { background: repeating-linear-gradient(135deg, var(--fg) 0 3px, transparent 3px 6px); }
+  .fxalegend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
+  .fxalegend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   .lvxgrp > .dim { display: block; margin-bottom: 2px; text-transform: lowercase; }
   .lvxsel { display: grid; gap: 2px; min-width: 96px; align-self: center; }
   .lvperf .lvknobs { align-items: center; }
@@ -1227,7 +1235,11 @@ const CMD = { INFO: 1, GET: 2, SET: 3, DUMP: 4, DESC: 5, STEP_GET: 6, STEP_SET: 
   FILL_GET: 41, FILL_SET: 42,                         /* v8 (SLOOP 2.4): the steps' fill conditions */
   FM6_GET: 68, FM6_PUT: 69, FM6_LIST: 70, FM6_ERASE: 71,    /* v9 (SLOOP 2.4): the FM6 engine's patches (Felucca 1.0's numbers) */
   DSYN_LIST: 72, DSYN_GET: 73, DSYN_PUT: 74, DSYN_STORE: 75, DSYN_PLAY: 76,   /* v10 (SLOOP 2.5): the SYN drum kits */
-  LIVE: 77 };                                         /* v12 (SLOOP 2.7): the LIVE page (firmware editor_live.c) */
+  LIVE: 77,                                           /* v12 (SLOOP 2.7): the LIVE page (firmware editor_live.c) */
+  KMAC: 78, KMAC_POS: 79, FXA: 80 };                  /* v13 (fork): KNOB MACROS, the punch-in FX lanes (firmware editor_kmac.c) */
+/* v13: KNOB MACROS (4 per track, 2 targets each, amount -64..63 = -100..+100 %) and FX lanes (64 sixteenths: an effect
+   0..26, FLUSH 126 = effects off, EMPTY 127 = nothing written). LANES: 0 the loop playing, 1..4 the sections A..D */
+const KM = { N: 4, OFF: 127, FLUSH: 126, EMPTY: 127, CELLS: 64, LANES: 5 };
 /* v12: LIVE ops (firmware editor_live.c) and the layers its keys reach (seq.c LY_*: 5 SEL, 6 GLO, 7 SAVE) */
 const LIVE = { STATE: 0, PLAY: 1, KEY: 2, FX: 3, REC: 4, UNDO: 5, LY_KEY: 5, LY_MIX: 6, LY_SONG: 7, NFX: 27,
   /* (2.7) the page's own (editor_live.c 6..12): ROLL and ERASE while held, the pattern's tools, a chain of sections, THROW,
@@ -1502,6 +1514,16 @@ const parse = {
     return { id, rc, off, count, data: unpack7(a.slice(r.i)) };
   },
   [CMD.BK_PUT](a) { const r = new Reader(a); return { op: r.b(), id: r.b(), rc: r.b() }; },
+  /* v13: a track's KNOB MACROS: 8 x (target id, 127 off; amount + 64), then the 4 positions */
+  [CMD.KMAC](a) {
+    const r = new Reader(a), o = { track: r.b(), macros: [] };
+    for (let k = 0; k < KM.N; k++) o.macros.push({ t: [0, 1].map(() => { const id = r.b(); return { id: id === KM.OFF ? -1 : id, amt: r.b() - 64 }; }), pos: 0 });
+    for (let k = 0; k < KM.N; k++) o.macros[k].pos = r.b();
+    return o;
+  },
+  [CMD.KMAC_POS](a) { return parse[CMD.KMAC](a); },
+  /* v13: an FX lane: op, lane, rc, on, 64 cells */
+  [CMD.FXA](a) { const r = new Reader(a); return { op: r.b(), lane: r.b(), rc: r.b(), on: !!r.b(), cells: Array.from(a.slice(r.i, r.i + KM.CELLS)) }; },
   /* v5: the drum track's step: the lanes on (16 bits), their levels and ratchets (2 bits each) */
   [CMD.DRUM_STEP](a) {
     const r = new Reader(a);
@@ -1645,6 +1667,11 @@ const req = {
   dsynPlay: (k, lane, vel = 110) => [CMD.DSYN_PLAY, [k & 0x7F, lane & 0x7F, Math.max(1, Math.min(127, vel | 0))]],
   /* v12: LIVE op [, args]: every reply is the live state (parse[CMD.LIVE]) */
   live: (op, ...args) => [CMD.LIVE, [op & 0x7F, ...(args.length ? args : [0]).map((x) => x & 0x7F)]],
+  /* v13: KNOB MACROS (id -1: off; amt -64..63) and FX lanes (op 0 get, 1 clear, 2 write 64 cells) */
+  kmac: (t) => [CMD.KMAC, [t & 3]],
+  kmacSet: (t, k, s, id, amt) => [CMD.KMAC, [t & 3, k & 3, s & 1, id < 0 ? KM.OFF : id & 0x7F, Math.max(0, Math.min(127, amt + 64))]],
+  kmacPos: (t, k, pos) => [CMD.KMAC_POS, [t & 3, k & 3, Math.max(0, Math.min(127, pos | 0))]],
+  fxa: (op, lane, cells) => [CMD.FXA, [op & 3, lane & 7, ...(op === 2 ? Array.from(cells, (c) => c & 0x7F) : [])]],
 };
 
 /* which reply belongs to which request (the device echoes these) */
@@ -1669,6 +1696,8 @@ function replyMatches(cmd, args, a) {
     case CMD.DSYN_GET: return a[0] === args[0];
     case CMD.DSYN_PUT: case CMD.DSYN_PLAY: return a[0] === args[0] && a[1] === args[1];
     case CMD.LIVE: return a[0] === args[0];
+    case CMD.KMAC: case CMD.KMAC_POS: return a[0] === args[0];
+    case CMD.FXA: return a[0] === args[0] && a[1] === args[1];
     default: return true;
   }
 }
@@ -2415,7 +2444,10 @@ function b64dec(s) {
    6..7 the user preset banks, 32..35 the sample slots USR1..4 (35, USR4: SLOOP 2.4) */
 /* RESTORE: the objects in the order they are written back (banks first; 8 = the FM6 patch bank, firmware v9: a
    file without it restores fine, a v8 device gets no object 8 sent; 9 = the SYN drum kits, firmware v10, likewise) */
-const BK = { FORMAT: "sloop-backup", VERSION: 1, SAMPLES: [32, 33, 34, 35], RESTORE: [6, 7, 8, 9, 10, 11, 2, 3, 4, 5, 0, 1] };   /* 10: MIDI LEARN (2.6),
+const BK = { FORMAT: "sloop-backup", VERSION: 1, SAMPLES: [32, 33, 34, 35], RESTORE: [6, 17, 7, 18, 8, 9, 10, 11, 2, 13, 3, 14, 4, 15, 5, 16, 0, 12, 1],
+  SIDE: [12, 13, 14, 15, 16, 17, 18] };   /* v13: each after its own object (a project's restore drops its side record, a
+                                            bank's its tail): 12 the loop's FX lane and KNOB MACROS, 13..16 sections A..D's,
+                                            17, 18 the preset banks' macros */   /* 10: MIDI LEARN (2.6),
                                                        * 11: your theme (2.7, before the settings: they say whether it is shown) */
 class BackupError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 /* read everything; progress(done, total bytes) */
@@ -2486,7 +2518,7 @@ async function backupRestore(rq, file, progress = () => {}) {
     if (!m.has(id)) continue;
     const d = m.get(id);
     let r = parse[CMD.BK_PUT](await rq(req.bkBegin(id, d.length, crc32(d)), { timeout: 1500, retries: 1 }));
-    if ((r.rc === 1 || r.rc === 5) && (id === 8 || id === 9 || id === 10 || id === 11)) continue;   /* a device without the FM6 bank (v8) /
+    if ((r.rc === 1 || r.rc === 5) && (id === 8 || id === 9 || id === 10 || id === 11 || BK.SIDE.includes(id))) continue;   /* (v13: 12..18 to an older device) */   /* a device without the FM6 bank (v8) /
                                                        * the SYN kits (v9) / MIDI LEARN (2.6): skipped (its BK_PUT answers
                                                        * an unknown id's begin with 5) */
     if (r.rc) throw new BackupError("bkWrite", `begin ${id} rc ${r.rc}`);
@@ -2646,7 +2678,9 @@ const mixer = {
    onto an FM-1 (stopped: the commits answer 3 while it plays) every section is written, an empty one as 0 bytes, then
    the loop, then the order into the device's own settings (its colours, calibration... kept). The LIVE page's
    playlist is a list of these files */
-const SONGF = { FORMAT: "sloop-song", VERSION: 1, SECS: [2, 3, 4, 5], ORDER_OFF: 48, ORDER_LEN: 36, PER3: 0x50455233 };
+const SONGF = { FORMAT: "sloop-song", VERSION: 1, SECS: [2, 3, 4, 5], SIDES: [12, 13, 14, 15, 16], ORDER_OFF: 48, ORDER_LEN: 36, PER3: 0x50455233 };
+/* (v13) 12: the loop's FX lane and KNOB MACROS, 13..16: section A..D's, written each after its project (a device before v13
+   has none: skipped) */
 const songOrderOk = (b) => !!b && b.length >= SONGF.ORDER_OFF + SONGF.ORDER_LEN && ((b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0) === SONGF.PER3;
 /* one object, read whole after a LIST (the LIST's item: {id, len, crc}) */
 async function bkReadObj(rq, it) {
@@ -2677,7 +2711,7 @@ async function bkWriteObj(rq, id, d, progress = () => {}) {
 async function songCapture(rq, info, name, progress = () => {}) {
   const L = parse[CMD.BK_LIST](await rq(req.bkList(), { timeout: 5000, retries: 0 }));
   if (L.rc) throw new BackupError("bkRc" + L.rc, `LIST rc ${L.rc}`);
-  const items = L.items.filter((it) => it.id === 0 || it.id === 1 || (SONGF.SECS.includes(it.id) && it.len));
+  const items = L.items.filter((it) => it.id === 0 || it.id === 1 || ((SONGF.SECS.includes(it.id) || SONGF.SIDES.includes(it.id)) && it.len));
   const total = items.reduce((s, it) => s + it.len, 0) || 1, objects = [];
   let done = 0, order = null;
   for (const it of items) {
@@ -2696,7 +2730,7 @@ function songObjects(file) {
   const m = new Map();
   for (const o of file.objects) {
     const d = b64dec(o.data || "");
-    if (!(o.id === 0 || SONGF.SECS.includes(o.id)) || d.length !== o.len || crc32(d) !== (o.crc >>> 0))
+    if (!(o.id === 0 || SONGF.SECS.includes(o.id) || SONGF.SIDES.includes(o.id)) || d.length !== o.len || crc32(d) !== (o.crc >>> 0))
       throw new BackupError("songBadFile", `object ${o.id}: damaged`);
     m.set(o.id, d);
   }
@@ -2709,13 +2743,15 @@ function songObjects(file) {
 async function songLoad(rq, file, progress = () => {}) {
   const { objects: m, order } = songObjects(file);
   const info = parse[CMD.INFO](await rq(req.info(), { timeout: 1000, retries: 2 }));
-  const newest = Math.max(0, ...[...m.values()].map(bkProjFormat));
+  const newest = Math.max(0, ...[0, ...SONGF.SECS].filter((id) => m.has(id)).map((id) => bkProjFormat(m.get(id))));
   if (newest > bkDevFormat(info)) throw new BackupError("bkNewer", `${file.firmware || "?"} > ${info.version}`);
   const total = [...m.values()].reduce((s, d) => s + d.length, 0) || 1;
   let done = 0;
   const step = (n) => { done += n; progress(done, total); };
-  for (const id of SONGF.SECS) await bkWriteObj(rq, id, m.get(id) || new Uint8Array(0), step);
+  const side = info.proto >= 13 ? async (id) => { if (m.has(id)) await bkWriteObj(rq, id, m.get(id), step); } : async () => {};
+  for (const id of SONGF.SECS) { await bkWriteObj(rq, id, m.get(id) || new Uint8Array(0), step); await side(id + 11); }
   await bkWriteObj(rq, 0, m.get(0), step);
+  await side(12);
   if (order) {                                      /* the order, into the settings as the FM-1 has them */
     const L = parse[CMD.BK_LIST](await rq(req.bkList(), { timeout: 5000, retries: 0 }));
     const it = L.rc ? null : L.items.find((x) => x.id === 1);
@@ -2975,7 +3011,7 @@ function makeMockDevice(opt = {}) {
     14, 14, 15, 15, 13, 13, 15, 15, 13, 13, 7, 7, 7, 14, 14, 15, 15];
   const laneOf = (n) => (n < 35 ? 0 : n > 81 ? 13 : LANE_OF_GM[n - 35]);
   const v5 = !opt.legacy && !opt.v3;              /* SLOOP 2.0: steps with level / ratchet, DRUM_STEP, TRACK solo */
-  const mockProto = opt.noBackup ? 5 : opt.v7 ? 7 : opt.v8 ? 8 : opt.v9 ? 9 : opt.v10 ? 10 : opt.v11 ? 11 : 12;   /* INFO's protocol */
+  const mockProto = opt.noBackup ? 5 : opt.v7 ? 7 : opt.v8 ? 8 : opt.v9 ? 9 : opt.v10 ? 10 : opt.v11 ? 11 : opt.v12 ? 12 : 13;   /* INFO's protocol */
   /* the drum step as an old (v1..v4) step: its first 4 lanes as GM notes, ACC when one is hard (editor.c ed_dstep_old) */
   const dOld = (d) => {
     const notes = [];
@@ -3150,6 +3186,11 @@ function makeMockDevice(opt = {}) {
     tracks: [0, 1, 2, 3].map(newTrack), sel: 0, rec: 0, solo: 0,
     g: GP.map((d) => d.def),
     slots: [null, null, null, null],
+    /* v13: KNOB MACROS per track ({id -1 off, amt} x 8, 4 positions), the FX lanes (0 the loop, 1..4 the sections),
+       the side records and bank tails a restore gave (opaque here: firmware checks them) */
+    km: [0, 1, 2, 3].map(() => ({ t: Array.from({ length: 8 }, () => ({ id: -1, amt: 0 })), pos: [0, 0, 0, 0] })),
+    fxa: Array.from({ length: 5 }, () => ({ on: false, cells: new Array(64).fill(127) })),
+    side: new Map(),
     smp: [0, 1, 2, 3].map(() => ({ flash: new Uint8Array(SMP.SLOT_SIZE).fill(0xFF), zones: 0, name: "", len: 0, next: SMP.DATA_OFF })),   /* USR1..4 (2.4: USR4) */
     bank: new Array(opt.slots || 32).fill(null),     /* user presets: {engine, name, p, pattern} */
     fm6bank: new Array(FM6_BANK).fill(null),         /* the FM6 patch bank (fm6_bank.c): packed records */
@@ -3548,6 +3589,7 @@ function makeMockDevice(opt = {}) {
           ...(v10 && st.ml && !mlDefault(st.ml) ? [[10, st.ml.slice()]] : []),   /* MIDI LEARN (2.6): only when not the
                                                                                     * default (editor.c, project.c midi_part_default) */
           ...(v11 && st.theme ? [[11, st.theme.slice()]] : []),   /* your theme (2.7): only when there is one */
+          ...(mockProto >= 13 ? [...st.side].filter(([id, d]) => d.length && (id < 13 || id > 16 || st.slots[id - 13])) : []),   /* v13: 12..18, when there */
           ...st.smp.map((_, k) => [32 + k, st.smp[k].zones ? st.smp[k].flash.slice(0, SMP.DATA_OFF + st.smp[k].len) : new Uint8Array(0)])]);
         st.bkPut = null;
         b(0); b(st.bkSnap.size);
@@ -3567,7 +3609,7 @@ function makeMockDevice(opt = {}) {
         if (opt.noBackup || a.length < 2) return null;
         const op = a[0], id = a[1], r = new Reader(a.slice(2));
         let rc = 1;
-        if (op === 0 && a.length === 12 && [0, 1, 2, 3, 4, 5, 6, 7, ...(v9 ? [8] : []), ...(v10 ? [9, 10] : []), ...(v11 ? [11] : [])].includes(id)) {
+        if (op === 0 && a.length === 12 && [0, 1, 2, 3, 4, 5, 6, 7, ...(v9 ? [8] : []), ...(v10 ? [9, 10] : []), ...(v11 ? [11] : []), ...(mockProto >= 13 ? BK.SIDE : [])].includes(id)) {
           const len = u35dec(r), crc = u35dec(r);
           if ((id >= 2 || len) && len <= 1 << 20) { st.bkPut = { id, len, crc, pos: 0, buf: new Uint8Array(len) }; st.bkSnap = null; rc = 0; }
         } else if (!st.bkPut || st.bkPut.id !== id) rc = 5;
@@ -3585,8 +3627,12 @@ function makeMockDevice(opt = {}) {
               if (st.playing && P.buf.subarray(ARR.OFF, ARR.OFF + ARR.SIZE).some((v, k) => v !== st.settings[ARR.OFF + k])) { rc = 3; }
               else st.settings = P.buf.slice();
             }
-            else if (id === 0) { const o = js(); st.tracks = o.tracks; st.sel = o.sel; st.g = o.g; }
-            else if (id <= 5) st.slots[id - 2] = P.len ? js() : null;
+            else if (id === 0) { const o = js(); st.tracks = o.tracks; st.sel = o.sel; st.g = o.g; st.side.delete(12); }
+            else if (id <= 5) { st.slots[id - 2] = P.len ? js() : null; st.side.delete(id + 11); }
+            else if (BK.SIDE.includes(id)) {                /* v13: stopped only (editor.c side_ed_put, up_tail_restore) */
+              if (st.playing) rc = 3;
+              else st.side.set(id, P.buf.slice());
+            }
             else if (id === 11) {                           /* your theme (2.7; editor.c: stopped only; 0 bytes: none) */
               const th = P.len ? THEME.decode(P.buf) : null;
               if (P.len && (!th || !THEME.readable(th))) throw 0;
@@ -3684,6 +3730,35 @@ function makeMockDevice(opt = {}) {
         b(st.smp.length); b(SMP.SLOT_SIZE / 1024);
         st.smp.forEach((u) => { b(u.zones); s(u.zones ? u.name : ""); b(u.zones ? Math.ceil(u.len / 1024) : 0); });
         break;
+      /* v13: firmware editor_kmac.c */
+      case CMD.KMAC: case CMD.KMAC_POS: {
+        if (mockProto < 13 || a.length < 1 || a[0] > 3) return null;
+        const m = st.km[a[0]];
+        if (cmd === CMD.KMAC && a.length >= 5 && a[1] < 4 && a[2] < 2) {
+          const id = a[3] === KM.OFF || a[3] >= P_COUNT ? -1 : a[3];
+          m.t[a[1] * 2 + a[2]] = { id, amt: id < 0 ? 0 : Math.max(-64, Math.min(63, a[4] - 64)) };
+        }
+        if (cmd === CMD.KMAC_POS && a.length >= 3 && a[1] < 4) m.pos[a[1]] = Math.min(127, a[2]);
+        b(a[0]);
+        m.t.forEach((x) => { b(x.id < 0 ? KM.OFF : x.id); b(x.amt + 64); });
+        m.pos.forEach((x) => b(x));
+        break;
+      }
+      case CMD.FXA: {
+        if (mockProto < 13 || a.length < 2) return null;
+        const op = a[0], l = a[1];
+        let rc = op > 2 || l > 4 || (op === 2 && a.length !== 66) ? 1 : 0;
+        if (!rc && op) {
+          const cells = op === 2 ? Array.from(a.slice(2), (c) => (c < LIVE.NFX || c === KM.FLUSH ? c : KM.EMPTY)) : new Array(64).fill(KM.EMPTY);
+          if (l && st.playing) rc = 3;
+          else if (l && !st.slots[l - 1]) rc = 2;
+          else st.fxa[l] = { on: cells.some((c) => c !== KM.EMPTY), cells };
+        }
+        const L = st.fxa[l > 4 ? 0 : l];
+        b(op); b(l); b(rc); b(L.on ? 1 : 0);
+        L.cells.forEach((c) => b(L.on ? c : KM.EMPTY));
+        break;
+      }
       case CMD.LIVE: {                              /* v12: firmware editor_live.c */
         if (a.length < 1 || !v5 || mockProto < 12) return null;
         liveOp(a);
@@ -4664,6 +4739,14 @@ const TEXT = {
     lvxWithSounds: "＋音色", lvxWithTempo: "＋テンポ", lvxCross: "クロスフェーダー", lvxNoAB: "先にシーン A と B を保存してください（クロスフェーダー横の 2 つのリスト）。",
     lvxScenesHint: "シーンはミックス、センド、フィルタ、各音色のノブ、INSERT、アルペジオ、マスターを記憶します（＋音色：プリセットとキットも、＋テンポ：BPM も）。タップ：呼び出し（モーフの小節数で）。保存→シーン：今の音を記憶。ダブルクリック：名前。F1–F8 呼び出し、Shift+F1–F8 保存。",
     lvxPerform: "パフォーム", lvxTab_sound: "音色", lvxTab_arp: "アルペジオ・キー", lvxTab_fx: "インサート・バス", lvxTab_steps: "ステップ",
+    lvxTab_macros: "ノブマクロ", lvxTab_lane: "FX レーン",
+    lvxTabSub_macros: "トラックの 4 つのノブマクロ（FM-1 の EDIT > MACRO 1〜4）：各マクロに 2 つのターゲットと量。ノブはビジュアライザーの KNOB 1〜4 と同じ位置。",
+    lvxTabSub_lane: "REC 中に弾いたパンチイン FX の記録（16 分音符 × 4 小節）。ブラシを選んでセルをクリック。セクションのレーンは停止中にフラッシュへ保存されます。",
+    kmMacro: "マクロ", kmTarget: "ターゲット", kmAmount: "量", kmOff: "オフ", kmLoading: "読み込み中…",
+    kmRefused: "このトラックでは使えないターゲット：", fxaLane: "レーン", fxaLoop: "再生中のループ", fxaSection: "セクション",
+    fxaBrush: "ブラシ", fxaFlush: "FLUSH（エフェクトオフ）", fxaEmpty: "空（何もしない）", fxaClear: "レーンを消去",
+    fxaNone: "このレーンには何も記録されていません。REC 中に FX キーを押すと記録されます。", fxaOnlyFlush: "FLUSH のみ記録されています。",
+    fxaRc1: "FX レーン：不正な要求", fxaRc2: "セクションが空です：先に保存してください", fxaRc3: "先にソングを停止してください", fxaRc4: "FX レーン：フラッシュへの書き込みに失敗（error）",
     lvxEngine: "エンジン", lvxMacro: "マクロ", lvxEnv: "エンベロープ・グライド", lvxLfo: "LFO", lvxArp: "アルペジオ", lvxKey: "キー",
     lvxKeyAll: "全シンセトラック", lvxIns: "インサート", lvxTrkFilt: "トラックフィルタ", lvxDelay: "ディレイ", lvxReverb: "リバーブ", lvxChorus: "コーラス",
     lvxTexture: "テクスチャ", lvxClick: "メトロノーム", lvxPage: "ページ",
@@ -5001,6 +5084,14 @@ const TEXT = {
     lvxWithSounds: "+ sounds", lvxWithTempo: "+ tempo", lvxCross: "crossfader", lvxNoAB: "Store scenes A and B first (the two lists beside the crossfader).",
     lvxScenesHint: "A scene keeps the mix, the sends, the filters, each sound's knobs, the INSERT, the arp and the master bus (+ sounds: the presets and kit too; + tempo: the BPM). Tap: recall (over the morph's bars). STORE then a scene: keep what plays now. Double-click: rename. F1–F8 recall, Shift+F1–F8 store.",
     lvxPerform: "perform", lvxTab_sound: "sound", lvxTab_arp: "arp & key", lvxTab_fx: "insert & bus", lvxTab_steps: "steps",
+    lvxTab_macros: "macros", lvxTab_lane: "fx lane",
+    lvxTabSub_macros: "The track's four knob macros (the FM-1's EDIT > MACRO 1–4): two targets each with an amount. The knob is where the macro is turned, as KNOB 1–4 on the visualiser.",
+    lvxTabSub_lane: "The punch-in effects REC kept (a sixteenth a cell, four bars). Pick a brush, click cells. A section's lane is saved to flash with it (stopped only).",
+    kmMacro: "macro", kmTarget: "target", kmAmount: "amount", kmOff: "off", kmLoading: "Reading…",
+    kmRefused: "Not a target this track takes:", fxaLane: "lane", fxaLoop: "the loop playing", fxaSection: "section",
+    fxaBrush: "brush", fxaFlush: "FLUSH (effects off)", fxaEmpty: "empty (leave alone)", fxaClear: "Clear lane",
+    fxaNone: "Nothing recorded in this lane. Hold an FX key while REC is on to record one.", fxaOnlyFlush: "Only FLUSH is recorded here.",
+    fxaRc1: "FX lane: bad request", fxaRc2: "That section is empty: store it first", fxaRc3: "Stop the song first", fxaRc4: "FX lane: flash write failed",
     lvxEngine: "engine", lvxMacro: "macros", lvxEnv: "envelope & glide", lvxLfo: "lfo", lvxArp: "arp", lvxKey: "key",
     lvxKeyAll: "every synth track", lvxIns: "insert", lvxTrkFilt: "track filter", lvxDelay: "delay", lvxReverb: "reverb", lvxChorus: "chorus",
     lvxTexture: "texture", lvxClick: "metronome", lvxPage: "page",
@@ -10759,6 +10850,7 @@ function lvRenderState() {
   U.full.textContent = t(document.documentElement.classList.contains("lvfocus") ? "lvFullOff" : "lvFull");
   lvxRenderTools();
   if (LVS.tab === "steps") lvxRenderGrid();
+  if ((LVS.tab === "macros" || LVS.tab === "lane") && kmOk() && Date.now() - LVS.fxa.at > 1000) { LVS.fxa.at = Date.now(); op(kmPoll); }
   $("lv").classList.toggle("nopro", !lvPro());          /* (an FM-1 on a 2.7 test build without ops 6..12: those hide) */
   lvxRenderChain();
   if (U.vol) { U.vol.update(); U.volKnob.setAttribute("aria-pressed", String(!!(s && s.master < 0))); }
@@ -10802,7 +10894,9 @@ const LVS = {
   grid: { track: -1, page: 0, steps: [], fill: null, at: 0, loading: false },
   restored: false, saveT: 0,
 };
-const LVX_TABS = ["sound", "arp", "fx", "steps"];
+const LVX_TABS = ["sound", "arp", "fx", "steps", "macros", "lane"];   /* macros, lane: v13 firmware only */
+LVS.km = [];                                           /* (v13) each track's KNOB MACROS as read (parse[CMD.KMAC]) */
+LVS.fxa = { lane: 0, brush: 0, l: [], at: 0 };          /* (v13) the FX lanes as read (parse[CMD.FXA]), the lane shown, the brush */
 async function lvxRestore() {
   if (LVS.restored) return;
   LVS.restored = true;
@@ -10994,7 +11088,8 @@ function lvxBuildPerf() {
   const U = LV.ui;
   if (!U.perf) return;
   const i = LV.target, drum = lvDrum(i), o = LV.tr[i] || { p: [] }, pd = (id) => dev.pdesc[id], gd = (id) => dev.gdesc[id];
-  U.perfTabs.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === LVS.tab)));
+  if (!kmOk() && (LVS.tab === "macros" || LVS.tab === "lane")) LVS.tab = "sound";
+  U.perfTabs.forEach((b) => { b.setAttribute("aria-selected", String(b.dataset.tab === LVS.tab)); b.hidden = (b.dataset.tab === "macros" || b.dataset.tab === "lane") && !kmOk(); });
   U.perfTrk.textContent = drum ? "DRUMS" : `${t("lvTrack")} ${i + 1} · ${dev.info.engines[o.engine] || ""}`;
   U.perf.style.setProperty("--c", TCOL[i % 4]);
   const ctls = [];
@@ -11045,7 +11140,9 @@ function lvxBuildPerf() {
       row("lvxChorus", [10, 11].map((id) => lvxCtl(1, id, i, gd(id)))),
       row("lvxTexture", [37, 38, 39, 40, 41, 42, 43].map((id) => lvxCtl(1, id, i, gd(id)))),
       row("lvxClick", [lvxCtl(1, 2, i, gd(2))])];
-  } else { body = [lvxBuildGrid()]; ctls.push(...U.gridCtl); }
+  } else if (LVS.tab === "macros") { body = kmBuild(i, ctls); }
+  else if (LVS.tab === "lane") { body = fxaBuild(); }
+  else { body = [lvxBuildGrid()]; ctls.push(...U.gridCtl); }
   U.perfCtls = ctls;
   U.perfBody.replaceChildren(el("p", { class: "dim lvtabsub", text: t("lvxTabSub_" + LVS.tab) }), ...body.filter(Boolean));
   lvxTips(U.perfBody);
@@ -11060,6 +11157,124 @@ function lvxRenderPerf() {
   }
   for (const c of U.perfCtls) if (c.update) c.update();
   if (LVS.tab === "steps") lvxRenderGrid();
+}
+
+/* ---- (v13) KNOB MACROS: the track's 4 macros (EDIT > MACRO 1..4 on the FM-1), each 2 targets with an amount, and the
+   position each is turned to (the visualiser's KNOB 1..4). A target the track cannot take comes back off (seq.c kmac_ok) */
+const kmOk = () => !!dev && !!dev.info && dev.info.proto >= 13;
+const kmPct = (v) => (v > 0 ? "+" : "") + Math.round((v * 100) / 64) + "%";
+async function kmLoad(i) {
+  try { LVS.km[i] = parse[CMD.KMAC](await rq(req.kmac(i), { key: "km:" + i, quiet: true })); } catch (e) { return; }
+  if (LV.target === i && LVS.tab === "macros") lvxBuildPerf();
+}
+async function kmPoll() {                             /* (about once a second on these tabs: the FM-1's knobs, REC) */
+  if (Date.now() - (LVS.kmT || 0) < 1500) return;      /* (not while the page's own knob turns: its drag would end) */
+  if (LVS.tab === "macros") {
+    const i = LV.target, was = JSON.stringify(LVS.km[i]);
+    try { LVS.km[i] = parse[CMD.KMAC](await rq(req.kmac(i), { key: "km:" + i, quiet: true })); } catch (e) { return; }
+    if (JSON.stringify(LVS.km[i]) !== was && LV.target === i && LVS.tab === "macros") lvxBuildPerf();
+  } else if (LVS.tab === "lane") {
+    const l = LVS.fxa.lane, was = JSON.stringify(LVS.fxa.l[l]);
+    try { LVS.fxa.l[l] = parse[CMD.FXA](await rq(req.fxa(0, l), { key: "fxa:" + l, quiet: true })); } catch (e) { return; }
+    if (JSON.stringify(LVS.fxa.l[l]) !== was && LVS.tab === "lane") lvxBuildPerf();
+  }
+}
+function kmLabel(i, id) {
+  const o = LV.tr[i] || {}, ed = LVS.edesc[o.engine], pe0 = dev.info.pe0;
+  if (id >= pe0 && id < pe0 + LVX.NE) { const d = ed && ed[id - pe0]; return d && d.label && d.label !== "--" ? d.label : `E${id - pe0 + 1}`; }
+  return (dev.pdesc[id] || {}).label || `#${id}`;
+}
+async function kmSet(i, k, s, id, amt) {
+  const m = LVS.km[i];
+  LVS.kmT = Date.now();
+  m.macros[k].t[s] = { id, amt: id < 0 ? 0 : amt };
+  try {
+    const r = parse[CMD.KMAC](await rq(req.kmacSet(i, k, s, id, amt), { key: `kms:${i}:${k}:${s}`, front: true }));
+    if (dev.link.hasQueued(`kms:${i}:${k}:${s}`)) return;
+    const refused = r.macros[k].t[s].id !== id;
+    LVS.km[i] = r;
+    if (refused) { sayK("kmRefused", " " + kmLabel(i, id)); lvxBuildPerf(); }
+  } catch (e) { report(e); }
+}
+async function kmPos(i, k, v) {
+  LVS.km[i].macros[k].pos = v;
+  LVS.kmT = Date.now();
+  try {
+    const r = parse[CMD.KMAC_POS](await rq(req.kmacPos(i, k, v), { key: `kmp:${i}:${k}`, front: true }));
+    if (!dev.link.hasQueued(`kmp:${i}:${k}`)) LVS.km[i] = r;
+  } catch (e) { report(e); }
+}
+function kmBuild(i, ctls) {
+  const m = LVS.km[i];
+  if (!m) { op(() => kmLoad(i)); return [el("p", { class: "dim lvhint", text: t("kmLoading") })]; }
+  const o = LV.tr[i] || {};
+  if (!lvDrum(i) && !LVS.edesc[o.engine] && dev.sel === i) op(() => lvxEdesc(i));
+  const ids = [];
+  for (let id = 0; id < dev.info.pcount; id++) {
+    const d = dev.pdesc[id];
+    if (d && d.max > d.min && d.label && d.label !== "--") ids.push(id);
+  }
+  return m.macros.map((mac, k) => {
+    const pos = lvKnob(`${t("kmMacro")} ${k + 1}`, { min: 0, max: 127, def: 0, mid: `km:${k}`,
+      get: () => (LVS.km[i] ? LVS.km[i].macros[k].pos : 0), set: (v) => kmPos(i, k, v),
+      fmt: (v) => Math.round((v * 100) / 127) + "%" });
+    ctls.push(pos);
+    const tg = mac.t.map((x, s) => {
+      const sel = el("select", { "aria-label": `${t("kmMacro")} ${k + 1} ${t("kmTarget")} ${s + 1}` },
+        el("option", { value: "-1", text: t("kmOff") }), ...ids.map((id) => el("option", { value: String(id), text: kmLabel(i, id) })));
+      sel.value = String(x.id);
+      sel.addEventListener("change", () => { const id = +sel.value; kmSet(i, k, s, id, id < 0 ? 0 : LVS.km[i].macros[k].t[s].amt || 32); lvxBuildPerf(); });
+      const amt = x.id < 0 ? null : lvKnob(t("kmAmount"), { min: -64, max: 63, def: 0, bip: true, mid: `kma:${k}:${s}`,
+        get: () => (LVS.km[i] ? LVS.km[i].macros[k].t[s].amt : 0), set: (v) => kmSet(i, k, s, LVS.km[i].macros[k].t[s].id, v), fmt: kmPct });
+      if (amt) ctls.push(amt);
+      return el("span", { class: "kmtgt" }, el("label", { class: "lvxsel" }, el("span", { class: "dim", text: `${t("kmTarget")} ${s + 1}` }), sel), amt || "");
+    });
+    return el("div", { class: "lvxgrp" }, el("span", { class: "dim", text: `${t("kmMacro")} ${k + 1}` }), el("div", { class: "lvknobs" }, pos, ...tg));
+  });
+}
+
+/* ---- (v13) the punch-in FX lanes: what REC kept of the effects you played (a sixteenth a cell, four bars), the loop's
+   and each section's. Pick a brush (an effect, FLUSH: effects off there, or EMPTY), click cells; a section's lane is
+   written to the FM-1's flash with it (stopped only) */
+const fxaColor = (c) => (c < LIVE.NFX ? `hsl(${Math.round((c * 360) / LIVE.NFX)} 65% 52%)` : c === KM.FLUSH ? "var(--fg)" : "");
+async function fxaLoad(l) {
+  try { LVS.fxa.l[l] = parse[CMD.FXA](await rq(req.fxa(0, l), { key: "fxa:" + l, quiet: true })); } catch (e) { return; }
+  if (LVS.tab === "lane" && LVS.fxa.lane === l) lvxBuildPerf();
+}
+async function fxaSend(l, op2, cells) {
+  try {
+    const r = parse[CMD.FXA](await rq(req.fxa(op2, l, cells), { key: "fxaw:" + l, front: true, retries: 0, timeout: 5000 }));
+    if (r.rc) sayK(["fxaRc1", "fxaRc1", "fxaRc2", "fxaRc3", "fxaRc4"][r.rc] || "fxaRc1");
+    LVS.fxa.l[l] = r;
+  } catch (e) { report(e); }
+  if (LVS.tab === "lane") lvxBuildPerf();
+}
+function fxaBuild() {
+  const F2 = LVS.fxa, l = F2.lane, L = F2.l[l];
+  const lanes = el("select", { "aria-label": t("fxaLane") }, el("option", { value: "0", text: t("fxaLoop") }),
+    ...["A", "B", "C", "D"].map((n, k) => el("option", { value: String(k + 1), text: `${t("fxaSection")} ${n}` })));
+  lanes.value = String(l);
+  lanes.addEventListener("change", () => { F2.lane = +lanes.value; lvxBuildPerf(); });
+  const brush = el("select", { "aria-label": t("fxaBrush") }, ...LIVE.FX_NAMES.map((n, k) => el("option", { value: String(k), text: n })),
+    el("option", { value: String(KM.FLUSH), text: t("fxaFlush") }), el("option", { value: String(KM.EMPTY), text: t("fxaEmpty") }));
+  brush.value = String(F2.brush);
+  brush.addEventListener("change", () => { F2.brush = +brush.value; });
+  const clear = el("button", { type: "button", text: t("fxaClear"), onclick: () => fxaSend(l, 1) });
+  const head = el("div", { class: "lvknobs" }, el("label", { class: "lvxsel" }, el("span", { class: "dim", text: t("fxaLane") }), lanes),
+    el("label", { class: "lvxsel" }, el("span", { class: "dim", text: t("fxaBrush") }), brush), clear);
+  if (!L) { op(() => fxaLoad(l)); return [head, el("p", { class: "dim lvhint", text: t("kmLoading") })]; }
+  const cells = L.on ? L.cells.slice() : new Array(KM.CELLS).fill(KM.EMPTY);
+  const grid = el("div", { class: "fxagrid", role: "grid", "aria-label": t("fxaLane") }, ...cells.map((c, k) => {
+    const name = c < LIVE.NFX ? LIVE.FX_NAMES[c] : c === KM.FLUSH ? t("fxaFlush") : t("fxaEmpty");
+    const b = el("button", { type: "button", class: "fxacell" + (k % 16 === 0 ? " bar" : k % 4 === 0 ? " beat" : "") + (c === KM.FLUSH ? " flush" : ""),
+      title: `${Math.floor(k / 16) + 1}.${Math.floor((k % 16) / 4) + 1}.${(k % 4) + 1} · ${name}`, "aria-label": `${k + 1}: ${name}`,
+      onclick: () => { const nc = cells.slice(); nc[k] = nc[k] === F2.brush ? KM.EMPTY : F2.brush; fxaSend(l, 2, nc); } });
+    if (c < LIVE.NFX) b.style.background = fxaColor(c);
+    return b;
+  }));
+  const used = [...new Set(cells.filter((c) => c < LIVE.NFX))];
+  const legend = el("div", { class: "fxalegend dim" }, ...used.map((c) => el("span", {}, el("i", { style: `background:${fxaColor(c)}` }), LIVE.FX_NAMES[c])));
+  return [head, grid, used.length ? legend : el("p", { class: "dim lvhint", text: t(L.on ? "fxaOnlyFlush" : "fxaNone") })];
 }
 
 /* ---- the steps of the track the keys play: 16 a page (a drum lane a row), a tap toggles, a right-click its fill */

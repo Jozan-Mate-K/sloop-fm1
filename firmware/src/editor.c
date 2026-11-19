@@ -34,7 +34,9 @@ enum { ED_INFO = 1, ED_GET, ED_SET, ED_DUMP, ED_DESC, ED_STEP_GET, ED_STEP_SET, 
 /* v10 (SLOOP 2.5): DSYN_LIST .. DSYN_PLAY = 72..76, editor_dsyn.c; backup object 9 = the SYN kits */
 /* v11 (SLOOP 2.7): backup object 11 = your theme (gfx.c theme_t), the editor's Theme page */
 /* v12 (SLOOP 2.7): LIVE = 77, editor_live.c: the LIVE page (transport, sections, mix keys, punch-in FX, REC, undo) */
-#define ED_PROTO 12u                                   /* the protocol version INFO ends with */
+/* v13 (fork): KMAC, KMAC_POS, FXA = 78..80, editor_kmac.c: KNOB MACROS and the punch-in FX lanes; backup objects
+ * 12..16 (side records: the working one, sections A..D), 17..18 (user preset banks' macro tails) */
+#define ED_PROTO 13u                                   /* the protocol version INFO ends with */
 
 static uint8_t ed_out[600];
 static uint32_t ed_n;
@@ -404,6 +406,7 @@ _Static_assert(sizeof proj_tmp >= sizeof(project_t) && sizeof proj_tmp >= sizeof
                sizeof proj_tmp >= sizeof(persist_t), "backup staging");
 static persist_t ed_bk_set;                             /* LIST's snapshot of the settings */
 static uint8_t ed_bk_ml[MIDI_PART];                     /* .. and of the MIDI part (2.6, object 10: project.c) */
+static projside_t ed_bk_side0, ed_bk_side;             /* (v13) LIST's snapshot of the working side record; a section's */
 static uint8_t ed_bk_valid, ed_bk_put, ed_bk_id;
 static uint32_t ed_bk_len, ed_bk_crc, ed_bk_pos, ed_bk_ms;
 UI_SMALL static void ed_bk_u32(uint32_t v) { uint32_t i; for (i = 0; i < 5u; i++) ed_b((v >> (7u * i)) & 127u); }
@@ -457,6 +460,22 @@ UI_SMALL static const uint8_t *ed_bk_obj(uint32_t id, uint32_t *len)   /* 0 = no
             *len = sizeof theme;
         return (const uint8_t *)&theme;
     }
+    if (id == 12u) {                                      /* (v13) the working FX lane, KNOB MACROS and positions (LIST) */
+        if (ed_bk_side0.fx.magic || ed_bk_side0.km.magic == KMSIDE_MAGIC)
+            *len = sizeof ed_bk_side0;
+        return (const uint8_t *)&ed_bk_side0;
+    }
+    if (id >= 13u && id <= 16u) {                         /* (v13) section A..D's side record (as in flash) */
+        if (side_ed_get(id - 12u, &ed_bk_side) || ed_bk_side.fx.magic)
+            *len = sizeof ed_bk_side;
+        return (const uint8_t *)&ed_bk_side;
+    }
+    if (id == 17u || id == 18u) {                         /* (v13) user preset bank 1, 2's KNOB MACROS (its tail) */
+        const up_tail_t *t = up_tail_of(id - 17u);
+        if (t)
+            *len = sizeof *t;
+        return t ? (const uint8_t *)t : (const uint8_t *)&up_rec_none;
+    }
     if (id >= 32u && id < 32u + SMP_USER_SLOTS) {
         const smp_user_hdr_t *h = (const smp_user_hdr_t *)smp_user_xip(id - 32u);
         if (h->magic == SMP_USER_MAGIC && h->version == 1u && h->nz && h->nz <= 16u &&
@@ -466,7 +485,7 @@ UI_SMALL static const uint8_t *ed_bk_obj(uint32_t id, uint32_t *len)   /* 0 = no
     }
     return 0;
 }
-static const uint8_t ED_BK_IDS[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 32, 33, 34, 35};   /* 11: your theme (2.7) */   /* 35: USR4 (2.4), 9: SYN kits (2.5),
+static const uint8_t ED_BK_IDS[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 32, 33, 34, 35};   /* 11: your theme (2.7) */   /* 35: USR4 (2.4), 9: SYN kits (2.5),
                                                                                       * 10: MIDI LEARN (2.6) */
 
 /* a flash erase silences the audio for ~50 ms and stalls USB: only while stopped (as the panel) */
@@ -562,7 +581,21 @@ UI_SMALL static uint32_t ed_bk_commit(void)
         persist_saved = p;
         return 0;
     }
+    if (id == 12u || (id >= 13u && id <= 16u))           /* (v13) a side record: after its project */
+        return n > sizeof(projside_t) ? 2u : side_ed_put(id == 12u ? 0u : id - 12u, (const projside_t *)raw, n);
+    if (id == 17u || id == 18u) {                         /* (v13) a bank's KNOB MACROS: after its bank */
+        if (ed_flash_busy())
+            return 3;
+        return up_tail_restore(id - 17u, raw, n);
+    }
     return 1;
+}
+/* (v13) objects listed only when there is something in them: 10 (MIDI LEARN), 11 (theme), 12..18 (side records,
+ * bank tails), so a backup without them is one an older editor reads */
+UI_SMALL static uint32_t ed_bk_skip(uint32_t id)
+{
+    uint32_t len;
+    return id >= 10u && id <= 18u && ed_bk_obj(id, &len) && !len;
 }
 
 UI_SMALL static int ed_backup(uint32_t cmd, const uint8_t *a, uint32_t na)   /* 1: a backup command (reply built) */
@@ -575,16 +608,19 @@ UI_SMALL static int ed_backup(uint32_t cmd, const uint8_t *a, uint32_t na)   /* 
             proj_capture((project_t *)ED_BK_RAW);           /* the working project, as it is now */
             persist_fill(&ed_bk_set);
             midi_part_fill(ed_bk_ml);
+            if (!side_ed_get(0u, &ed_bk_side0) && !ed_bk_side0.fx.magic)
+                memset(&ed_bk_side0, 0, sizeof ed_bk_side0);   /* (nothing: not listed) */
             ed_bk_valid = 1;
             ed_bk_put = 0;
         }
         ed_b(rc);
-        ed_b(rc ? 0u : (uint32_t)sizeof ED_BK_IDS - (ed_bk_obj(10u, &len) && !len ? 1u : 0u) -
-                           (ed_bk_obj(11u, &len) && !len ? 1u : 0u));
+        for (i = len = 0; !rc && i < sizeof ED_BK_IDS; i++)
+            len += !ed_bk_skip(ED_BK_IDS[i]);
+        ed_b(rc ? 0u : len);
         for (i = 0; !rc && i < sizeof ED_BK_IDS; i++) {
+            if (ed_bk_skip(ED_BK_IDS[i]))
+                continue;                                 /* (nothing learned / no theme / no side record: not listed) */
             p = ed_bk_obj(ED_BK_IDS[i], &len);
-            if ((ED_BK_IDS[i] == 10u || ED_BK_IDS[i] == 11u) && !len)
-                continue;                                 /* (nothing learned / no theme: not in the list) */
             ed_b(ED_BK_IDS[i]);
             ed_bk_u32(len);
             ed_bk_u32(st_crc32(p, len));
@@ -611,7 +647,7 @@ UI_SMALL static int ed_backup(uint32_t cmd, const uint8_t *a, uint32_t na)   /* 
         rc = 1;
         if (!flash_ok) {
             rc = 4;
-        } else if (op == 0u && na == 12u && (id <= 11u)) {  /* begin: id, length (5), CRC-32 (5) */
+        } else if (op == 0u && na == 12u && (id <= 18u)) {  /* begin: id, length (5), CRC-32 (5) */
             len = ed_bk_r32(a + 2);
             if (id >= 2u || len) {                        /* (the working project and the settings are never empty) */
                 if (len <= sizeof proj_tmp) {
@@ -669,6 +705,7 @@ UI_SMALL static int ed_backup(uint32_t cmd, const uint8_t *a, uint32_t na)   /* 
 #include "editor_dsyn.c"                              /* v10: the SYN drum kits (72..76) */
 
 #include "editor_live.c"                              /* v12: the LIVE page (77) */
+#include "editor_kmac.c"                              /* v13: KNOB MACROS, FX lanes (78..80) */
 
 UI_SMALL static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0 and F7 */
 {
@@ -687,6 +724,10 @@ UI_SMALL static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes b
         return;
     }
     if (ed_dsyn_handle(cmd, a, na)) {                      /* v10: the SYN drum kits */
+        ed_send();
+        return;
+    }
+    if (ed_kmac_handle(cmd, a, na)) {                      /* v13: KNOB MACROS, FX lanes */
         ed_send();
         return;
     }
