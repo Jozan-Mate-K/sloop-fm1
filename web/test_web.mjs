@@ -34,7 +34,8 @@ const E = vm.runInNewContext(proto + `
    CHOP, chopNovelty, chopHits, chopSnap, chopGrid, chopEqual, chopList, chopPick, chopFit, chopZones, wavFile, zipStore, crc32,
    UP, bank, capturePatch, auditionPatch, startWatch, libraryFile, readLibraryFile, paramKeys, patternFromSteps, stepsFromPattern, upName,
    mixer, GM_DRUM, drumName, parseNotes, fmtValue, F, DRUM_LANES, LV_NAMES, emptyDrum, lockable, MICRO, FC, fillGet, fillSet, pack7, unpack7,
-   loudDb, matchGains, withGain, LEVEL_MIN, backupCapture, backupRestore, backupObjects, b64enc, b64dec, FM6, KIT, kitPad, kitZones, kitLen, kitBytes, kitFit, kitSplit, kitLaneOf, kitPlace, zipRead, ROLL, SMF, ARR, mockSettings, fm6CartWrite, fm6CartPreset, fm6CartSlots, fm6CartPresets, DSYN, DSYN_MOCK_NAMES, DSYN_MOCK_KITS, SetGate, bkProjFormat, bkDevFormat, bkFwAtLeast, THEME, FM1_PORT_ED: FM1_PORT, fm1Ports, LOOP, LIVE, LVX, SONGF, songCapture, songLoad, songObjects, KM, BK })`,
+   loudDb, matchGains, withGain, LEVEL_MIN, backupCapture, backupRestore, backupObjects, b64enc, b64dec, FM6, KIT, kitPad, kitZones, kitLen, kitBytes, kitFit, kitSplit, kitLaneOf, kitPlace, zipRead, ROLL, SMF, ARR, mockSettings, fm6CartWrite, fm6CartPreset, fm6CartSlots, fm6CartPresets, DSYN, DSYN_MOCK_NAMES, DSYN_MOCK_KITS, SetGate, bkProjFormat, bkDevFormat, bkFwAtLeast, THEME, FM1_PORT_ED: FM1_PORT, fm1Ports, LOOP, LIVE, LVX, SONGF, songCapture, songLoad, songObjects, KM, BK,
+   DECK, deckBpm, deckGrid, deckBeat, deckTime, deckAutoLoop, deckLoopScale, deckSnap, deckJumpAt, deckRate, deckSync, deckPeaks, DeckWsola })`,
 { setTimeout, clearTimeout, setInterval, clearInterval, console, TextEncoder, TextDecoder, Blob, Response, DecompressionStream });
 
 async function editorMock() {
@@ -570,7 +571,7 @@ async function editorV9() {
   /* the device: FM6_LIST / GET / PUT / ERASE */
   const { m, rq, done } = attachMock({});
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.proto === 13 && info.nengines === 12 && info.engines[9] === "FM6", "v9: INFO ends with 12 (v12 includes v9), FM6 is engine 9");
+  ok(info.proto === 14 && info.nengines === 12 && info.engines[9] === "FM6", "v9: INFO ends with 12 (v12 includes v9), FM6 is engine 9");
   const L = E.parse[C.FM6_LIST](await rq(E.req.fm6List()));
   if (!(L.factory === 8 && L.bank === 27 && L.slots.length === 35)) console.log("  FM6_LIST", L.factory, L.bank, L.slots.length, js(L.slots.slice(0, 10)));
   ok(L.factory === 8 && L.bank === 27 && L.slots.length === 35 && L.slots[0].used, "v9: FM6_LIST: 8 factory patches, 27 bank slots");
@@ -643,7 +644,7 @@ async function editorV5() {
   const C = E.CMD;
   const { m, rq, ev, done } = attachMock({ watchMs: 1000 });
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.proto === 13 && /SLOOP/.test(info.version) && info.pcount === 71 && info.gcount === 50 && info.pe0 === 63, "v5..v12: INFO ends with the protocol version (12: LIVE); 50 globals (2.5: drum DLY; 2.6: GLO > MIDI, TEXTURE, BEND; 2.7: FX CH, DR MAP, REMOTE, CLK OUT; 2.7.2: FX FADE)");
+  ok(info.proto === 14 && /SLOOP/.test(info.version) && info.pcount === 71 && info.gcount === 50 && info.pe0 === 63, "v5..v12: INFO ends with the protocol version (12: LIVE); 50 globals (2.5: drum DLY; 2.6: GLO > MIDI, TEXTURE, BEND; 2.7: FX CH, DR MAP, REMOTE, CLK OUT; 2.7.2: FX FADE)");
   /* the firmware says the same: ED_DRUM_STEP is command 33, INFO sends 5, P_CHORD / the master globals as the mock has them */
   const ec = readFileSync(join(HERE, "../firmware/src/editor.c"), "utf8"), pc = readFileSync(join(HERE, "../firmware/src/params.c"), "utf8");
   const en = (/enum \{ ED_INFO = 1,([^}]*)\}/.exec(ec) || [])[1] || "";
@@ -654,7 +655,7 @@ async function editorV5() {
     && names.indexOf("ED_MICRO_GET") + 1 === C.MICRO_GET && names.indexOf("ED_MICRO_SET") + 1 === C.MICRO_SET
     && names.indexOf("ED_FILL_GET") + 1 === C.FILL_GET && names.indexOf("ED_FILL_SET") + 1 === C.FILL_SET
     && /ED_FM6_GET = 68, ED_FM6_PUT, ED_FM6_LIST, ED_FM6_ERASE/.test(ec) && C.FM6_GET === 68 && C.FM6_ERASE === 71
-    && /#define ED_PROTO 13u/.test(ec) && /ed_b\(ED_PROTO\);/.test(ec)
+    && /#define ED_PROTO 14u/.test(ec) && /ed_b\(ED_PROTO\);/.test(ec)
     && /enum \{ ED_DSYN_LIST = 72, ED_DSYN_GET, ED_DSYN_PUT, ED_DSYN_STORE, ED_DSYN_PLAY \};/.test(readFileSync(join(HERE, "../firmware/src/editor_dsyn.c"), "utf8"))
     && C.DSYN_LIST === 72 && C.DSYN_PLAY === 76, "v5..v12: command numbers and INFO == editor.c / editor_dsyn.c");
   const enumNames = (id) => (new RegExp(`${id}\\[\\] = \\{([^}]*)\\}`).exec(pc) || [])[1].split(",").map((x) => x.trim().replace(/"/g, ""));
@@ -724,7 +725,7 @@ async function editorV7() {
   const C = E.CMD;
   const { m, rq, ev, done } = attachMock({ watchMs: 1000 });
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.proto === 13, "v7: INFO ends with 12 (v12 includes v7)");
+  ok(info.proto === 14, "v7: INFO ends with 12 (v12 includes v7)");
   /* the lockable set == seq.c p_lockable (the ids as core.h names them) */
   const sc = readFileSync(join(HERE, "../firmware/src/seq.c"), "utf8"), ch = readFileSync(join(HERE, "../firmware/src/core.h"), "utf8");
   const ids = {}; let n = 0;
@@ -789,7 +790,7 @@ async function editorV8() {
   const C = E.CMD;
   const { m, rq, ev, done } = attachMock({ watchMs: 1000 });
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.proto === 13, "v8: INFO ends with 12 (v12 includes v8)");
+  ok(info.proto === 14, "v8: INFO ends with 12 (v12 includes v8)");
   /* the condition codes == core.h FC_*; the bit layout of a 2-bit step field */
   const ch = readFileSync(join(HERE, "../firmware/src/core.h"), "utf8"), sc = readFileSync(join(HERE, "../firmware/src/seq.c"), "utf8");
   ok(/enum \{ FC_NORM, FC_FILL, FC_NOFILL \}/.test(ch) && /uint8_t fill\[NSTEP \/ 4\];/.test(ch)
@@ -1243,7 +1244,7 @@ async function editorLivePage() {
   const info = E.parse[C.INFO](await rq(E.req.info()));
   let s = await live(L.STATE);
   const raw = await rq(E.req.live(L.STATE));
-  ok(info.proto === 13 && raw.length === 50 && s.pro && s.master === -1 && s.dtw.length === 16 && s.dtw[0].tune === 0 && !s.playing && s.ready === 1 && s.tracks.length === 4 && s.bpm === m.state.g[0] && s.sec === -1 && s.fx === -1,
+  ok(info.proto === 14 && raw.length === 50 && s.pro && s.master === -1 && s.dtw.length === 16 && s.dtw[0].tune === 0 && !s.playing && s.ready === 1 && s.tracks.length === 4 && s.bpm === m.state.g[0] && s.sec === -1 && s.fx === -1,
     "live page: the state (50 bytes as editor_live.c): stopped, 4 tracks, BPM, no section, no effect, A stored, the master on its knob, the pads as the kit");
   s = await live(L.PLAY, 1);
   ok(s.playing && m.state.playing, "live page: PLAY plays");
@@ -1340,6 +1341,92 @@ function editorLivePro() {
 
 /* ------------------------------------- SLOOP 2.7: a song as one file (the LIVE playlist) --- */
 /* v13 (fork): KNOB MACROS, the punch-in FX lanes, and their backup objects 12..18 (firmware editor_kmac.c, editor.c) */
+/* v14 (fork): the song deck: SPK (firmware editor_spk.c) and the deck's pure parts (tempo, grid, loops, cues, rate, sync,
+   the WSOLA player) */
+async function editorV14() {
+  const C = E.CMD, ec = readFileSync(join(HERE, "../firmware/src/editor.c"), "utf8"), sc = readFileSync(join(HERE, "../firmware/src/editor_spk.c"), "utf8");
+  ok(C.SPK === 81 && /#define ED_SPK 81u/.test(sc) && /#include "editor_spk.c"/.test(ec) && /case ED_SPK:/.test(ec),
+    "v14: SPK 81 == editor_spk.c");
+  {
+    const { rq, done } = attachMock({ watchMs: 1000 });
+    const info = E.parse[C.INFO](await rq(E.req.info()));
+    const sp = E.parse[C.SPK](await rq(E.req.spk()));
+    const has = E.parse[C.SPK](Uint8Array.of(1, 1, 1, 1, 0x40, 3, 5, 1, 0, 0, 2, 0, 0, 0, 7, 0, 1, 0));
+    ok(info.proto === 14 && sp.has && !sp.alt && !sp.play && sp.fill === 0 && !E.parse[C.SPK](Uint8Array.of(0)).has
+      && has.alt && has.r48 && has.play && has.fill === 0x40 + 3 * 128 && has.pkts === 5 + 128 && has.bad === 2 && has.unders === 7 && has.starts === 1,
+      "v14: SPK: has, alt, r48, play, fill, packets, counters");
+    done();
+    const old = attachMock({ v13: true, watchMs: 1000 });
+    let none = false;
+    try { await old.rq(E.req.spk(), { timeout: 200, retries: 0 }); } catch (e) { none = true; }
+    ok(none, "v14: a v13 device does not answer SPK");
+    old.done();
+  }
+  /* tempo and grid on clicks (a decaying burst on each beat; 30 s), and a track with off-beat hats (no octave error) */
+  const rate = 44100;
+  const clicks = (bpm, secs, off, hat) => {
+    const x = new Float32Array(rate * secs);
+    const hit = (t, a, k) => { const s0 = Math.round(t * rate); for (let i = 0; i < 300 && s0 + i < x.length; i++) x[s0 + i] += a * Math.sin(i * k) * Math.exp(-i / 70); };
+    for (let t = off; t < secs; t += 60 / bpm) { hit(t, 0.8, 0.05); if (hat) hit(t + 30 / bpm, 0.25, 1.9); }
+    return x;
+  };
+  const res = [[90, 0.13, false], [128, 0.41, true], [174, 0.05, false], [100.5, 0.2, true]].map(([bpm, off, hat]) => {
+    const nov = E.chopNovelty(clicks(bpm, 30, off, hat)), b = E.deckBpm(nov, rate), g = E.deckGrid(nov, rate, b);
+    return Math.abs(g.bpm - bpm) <= 0.05 && Math.abs(g.off - off) < 0.006;
+  });
+  ok(res.every(Boolean), `deck: tempo within 0.05 BPM, the first beat within 6 ms (90, 128 + hats, 174, 100.5 + hats: ${res.join(" ")})`);
+  /* the grid, loops and cues */
+  const g = { bpm: 120, off: 0.1 };
+  const l1 = E.deckAutoLoop(g, 2.37, 4), lq = E.deckAutoLoop(g, 2.37, 0.25), ld = E.deckLoopScale(l1, 2), lh = E.deckLoopScale(l1, 0.5);
+  ok(E.deckBeat(g, 0.6) === 1 && E.deckTime(g, 4) === 2.1 && Math.abs(l1.in - 2.1) < 1e-9 && Math.abs(l1.out - 4.1) < 1e-9 && l1.on
+    && Math.abs(lq.in - 2.35) < 1e-9 && Math.abs(lq.out - 2.475) < 1e-9 && Math.abs(ld.out - 6.1) < 1e-9 && Math.abs(lh.out - 3.1) < 1e-9 && lh.in === l1.in,
+    "deck: beats on the grid; auto loops from the beat (or the 1/4 beat) the song is in; ×2 / ÷2 from the loop's start");
+  ok(Math.abs(E.deckSnap(g, 2.33, true) - 2.1) < 1e-9 && E.deckSnap(g, 2.33, false) === 2.33 && Math.abs(E.deckJumpAt(g, 2.33, true) - 2.6) < 1e-9
+    && Math.abs(E.deckJumpAt(g, 2.6, true) - 2.6) < 1e-9 && E.deckJumpAt(g, 2.33, false) === 2.33,
+    "deck: a cue on the nearest beat with quantize; a jump at the next beat (now, on a beat)");
+  /* the tempo modes and the sync */
+  const f = E.deckRate(E.DECK.FOLLOW, 120, 128), ld2 = E.deckRate(E.DECK.LEAD, 120, 127.6), lc = E.deckRate(E.DECK.LEAD, 120, 260);
+  ok(f.bpm === 120 && Math.abs(f.rate - 120 / 128) < 1e-12 && ld2.bpm === 128 && Math.abs(ld2.rate - 128 / 127.6) < 1e-12 && lc.bpm === 240,
+    "deck: the song to the FM-1 (rate = FM-1 / song), the FM-1 to the song (its BPM rounded, within 40..240)");
+  let ph = 0.2, steps = 0;
+  for (; steps < 200 && Math.abs(ph) > 0.002; steps++) {        /* the deck's beat 0.2 ahead: trimmed back, one beat a step */
+    const r = E.deckSync(10 + ph, 37);
+    ph += r.seek + (r.trim - 1);
+  }
+  const far = E.deckSync(10.4, 37);
+  ok(steps < 120 && Math.abs(E.deckSync(10.95, 37).e + 0.05) < 1e-9 && far.seek && Math.abs(far.seek + 0.4) < 1e-9 && far.trim === 1
+    && E.deckSync(10.01, 37).trim < 1 && E.deckSync(9.99, 37).trim > 1 && E.deckSync(10.2, 37).trim >= 1 - E.DECK.TRIM,
+    `deck: sync trims the rate (at most ${E.DECK.TRIM * 100} %) and closes a phase error (${steps} beats); past ${E.DECK.RESEEK} beat it re-seeks`);
+  /* the player: rate 1 gives the song back; another rate, the length scaled and the pitch kept; a loop repeats */
+  const sine = (n, hz) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * i) / rate));
+  const run = (w, n) => { const o = new Float32Array(n), r = new Float32Array(n); for (let i = 0; i < n; i += 128) w.process(o.subarray(i, i + 128), r.subarray(i, i + 128)); return o; };
+  const x = sine(rate * 2, 440), w1 = new E.DeckWsola(x, x, rate), o1 = run(w1, rate);
+  let e1 = 0;
+  for (let i = 1024; i < rate; i++) e1 = Math.max(e1, Math.abs(o1[i] - x[i]));
+  const zc = (o, a, b) => { let n = 0; for (let i = a + 1; i < b; i++) if (o[i - 1] < 0 && o[i] >= 0) n++; return n / ((b - a) / rate); };
+  const w2 = new E.DeckWsola(x, x, rate);
+  w2.ratio = 1.2;
+  const o2 = run(w2, rate), hz2 = zc(o2, 4096, rate);
+  const w3 = new E.DeckWsola(x, x, rate);
+  w3.ratio = 0.8;
+  const o3 = run(w3, rate), hz3 = zc(o3, 4096, rate);
+  ok(e1 < 1e-6 && Math.abs(hz2 - 440) < 3 && Math.abs(hz3 - 440) < 3 && Math.abs(w2.playPos - rate * 1.2) < 1500 && Math.abs(w3.playPos - rate * 0.8) < 1500,
+    `deck: the player at rate 1 gives the song back (${e1.toExponential(1)}); at 1.2 and 0.8 the pitch stays (${hz2.toFixed(1)}, ${hz3.toFixed(1)} Hz), the position moves at the rate`);
+  const w4 = new E.DeckWsola(x, x, rate);
+  w4.loop = { in: 10000, out: 20000, on: true };
+  run(w4, rate);
+  const w5 = new E.DeckWsola(x, x, rate);
+  w5.jump = { at: 30000, to: 5000 };
+  run(w5, 20000);
+  run(w5, 20000);
+  ok(w4.pos >= 10000 && w4.pos < 20000 + 512 && w5.pos < 20000 && !w5.jump,
+    "deck: a loop keeps the player inside it; a jump moves it once, past the point kept");
+  const pk = E.deckPeaks(Float32Array.of(0, 0.5, -0.9, 0.1), 2);
+  ok(pk[0] === 0.5 && Math.abs(pk[1] - 0.9) < 1e-6, "deck: the overview's peaks");
+  /* the page: the deck's strings used are in both languages (the general check), the worklet built from the class */
+  ok(/\$\{DeckWsola\.toString\(\)\}/.test(html) && /registerProcessor\("sloop-deck"/.test(html) && /setSinkId/.test(html) && /e\.data\[0\] >= 0xF8/.test(html),
+    "deck: the worklet runs DeckWsola; the FM-1's output picked by setSinkId; the MIDI clock reaches the deck");
+}
 async function editorV13() {
   const C = E.CMD, ec = readFileSync(join(HERE, "../firmware/src/editor.c"), "utf8"), kc = readFileSync(join(HERE, "../firmware/src/editor_kmac.c"), "utf8");
   ok(C.KMAC === 78 && C.KMAC_POS === 79 && C.FXA === 80 && /#define ED_KMAC 78u/.test(kc) && /#define ED_KMAC_POS 79u/.test(kc) && /#define ED_FXA 80u/.test(kc)
@@ -1354,7 +1441,7 @@ async function editorV13() {
   k = E.parse[C.KMAC_POS](await rq(E.req.kmacPos(1, 2, 200)));
   const pos = k.macros[2].pos === 127 && k.macros[2].t[1].amt === -40;
   k = E.parse[C.KMAC](await rq(E.req.kmacSet(1, 2, 1, -1, 30)));
-  ok(info.proto === 13 && off && set && pos && k.macros[2].t[1].id === -1 && k.macros[2].t[1].amt === 0,
+  ok(info.proto === 14 && off && set && pos && k.macros[2].t[1].id === -1 && k.macros[2].t[1].amt === 0,
     "v13: KMAC reads a track's 4 macros; a target with its amount, a position (clamped), a target off (amount 0)");
   const cells = new Array(64).fill(E.KM.EMPTY); cells[0] = 3; cells[4] = E.KM.FLUSH; cells[8] = 99;
   let f = E.parse[C.FXA](await rq(E.req.fxa(2, 0, cells)));
@@ -1855,6 +1942,7 @@ await editorLivePage();
 editorLivePro();
 await editorSongFile();
 await editorV13();
+await editorV14();
 editorTabs();
 editorIcons();
 samplesMatch();

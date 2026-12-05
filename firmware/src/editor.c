@@ -36,7 +36,8 @@ enum { ED_INFO = 1, ED_GET, ED_SET, ED_DUMP, ED_DESC, ED_STEP_GET, ED_STEP_SET, 
 /* v12 (SLOOP 2.7): LIVE = 77, editor_live.c: the LIVE page (transport, sections, mix keys, punch-in FX, REC, undo) */
 /* v13 (fork): KMAC, KMAC_POS, FXA = 78..80, editor_kmac.c: KNOB MACROS and the punch-in FX lanes; backup objects
  * 12..16 (side records: the working one, sections A..D), 17..18 (user preset banks' macro tails) */
-#define ED_PROTO 13u                                   /* the protocol version INFO ends with */
+/* v14 (fork): SPK = 81, editor_spk.c: the song deck's USB audio output (usb.c FELUCCA_UAC_OUT) */
+#define ED_PROTO 14u                                   /* the protocol version INFO ends with */
 
 static uint8_t ed_out[600];
 static uint32_t ed_n;
@@ -706,6 +707,7 @@ UI_SMALL static int ed_backup(uint32_t cmd, const uint8_t *a, uint32_t na)   /* 
 
 #include "editor_live.c"                              /* v12: the LIVE page (77) */
 #include "editor_kmac.c"                              /* v13: KNOB MACROS, FX lanes (78..80) */
+#include "editor_spk.c"                               /* v14: the song deck's audio output (81) */
 
 UI_SMALL static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0 and F7 */
 {
@@ -736,6 +738,9 @@ UI_SMALL static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes b
         if (na < 1u)
             return;
         ed_live(a, na);
+        break;
+    case ED_SPK:                                           /* v14: the song deck */
+        ed_spk();
         break;
     case ED_INFO:
         ed_str("FELUCCA " FELUCCA_VERSION, 24);

@@ -520,6 +520,25 @@ written to flash with the section; for an empty section it is kept in RAM only. 
 record, as 2.8.5 wrote it) is accepted. The editor's song files (`sloop-song`) carry 12..16 the same way; a device
 before v13 answers their `BK_PUT` begin with rc 1 or 5 and the editor skips them.
 
+## v14: the song deck's audio output (fork)
+
+`INFO` ends with 14. Firmware `editor_spk.c`, `usb.c` (`FELUCCA_UAC_OUT`). The FM-1 is also a USB speaker: audio
+interface 3, 16-bit stereo at 44.1 or 48 kHz on an isochronous adaptive OUT endpoint (0x04). What the host plays
+into it is added to the output after the effects and MASTER (and to the USB audio input at USB AUDIO = FULL),
+clamped to the output stage's bound. With GLO > AUDIO CLK on it is in the mono channel; the click channel stays a
+click. The editor's Song deck plays into it.
+
+| cmd | Request args | Reply args |
+| --- | --- | --- |
+| 81 SPK | – | has, alt, r48, play, fill (2 × 7 bits), packets (4 × 7 bits), bad, drops, underruns, starts (2 × 7 bits each) |
+
+- `has` 0: this firmware has no audio output (the reply ends there). `alt` 1: the host plays into it. `r48` 1: at
+  48 kHz. `play` 1: the FM-1 plays the stream (it starts once ~12 ms are buffered, and fades out when the
+  stream stops). `fill`: the frames buffered now (~512 when settled). Counters run from boot; each 14-bit one stops
+  at 16383. `bad`: packets that came with OverRun / DataError. `drops`: packets dropped with the buffer full.
+  `underruns`: the buffer ran dry while playing (the host paused or stopped). `starts`: times playing began.
+- Latency from the host to the FM-1's output: ~12 ms plus the host's own buffering.
+
 ## Notes for the editor
 
 - **One request at a time.** Wait for the reply, about 10–50 ms, before sending the next.
