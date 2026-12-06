@@ -890,7 +890,7 @@
     <nav class="tabs" id="tabs" role="tablist" aria-orientation="vertical">
       <div class="navh" data-t="navTrack"></div>
       <button role="tab" data-tab="live" data-t="tabLive" data-ic="note_eight"></button>
-      <button role="tab" data-tab="deck" data-t="tabDeck" data-ic="symbol_audio"></button>
+      <button role="tab" data-tab="deck" data-t="tabDeck" data-ic="port_disk"></button>
       <button role="tab" data-tab="sound" data-t="sound" data-ic="symbol_audio"></button>
       <button role="tab" data-tab="sequencer" data-t="tabSeq" data-ic="symbol_grid"></button>
       <button role="tab" data-tab="tracks" data-t="tabTracks" data-ic="ui_slider_vertical"></button>
@@ -4707,7 +4707,7 @@ function deckListAdd(list, entries) {
 const deckListRemove = (list, id) => list.filter((e) => e.id !== id);
 const deckListSet = (list, id, patch) => list.map((e) => (e.id === id ? { ...e, ...patch } : e));
 /* what is stored ("deck-list"): the entries whose file is stored, without a file */
-const deckListKept = (list) => list.filter((e) => !e.file).map(({ id, name, size, bpm, dur }) => ({ id, name, size, bpm, dur }));
+const deckListKept = (list) => list.filter((e) => !e.file).map(({ id, name, size, bpm, dur, key }) => ({ id, name, size, bpm, dur, key }));
 /* the tempo modes: the song follows the FM-1's BPM, or the FM-1 is set to the song's (an integer: the rest by the rate) */
 function deckRate(mode, fmBpm, songBpm) {
   if (mode === DECK.LEAD) {
@@ -6410,6 +6410,8 @@ function disconnect(reasonKey = "disconnected") {
   dev = null;
   busy = 0;
   needReload = false;
+  if (DK.armed) dkDisarm();                             /* the song deck stops with the FM-1 gone (its page hides) */
+  if (DK.playing) dkPlay(false);
   renderPanels();
   renderMixer();
   renderSysinfo();
@@ -11975,7 +11977,7 @@ registerProcessor("sloop-deck", P);`;
    The list follows devices plugged in and out (devicechange, which does not ask again) */
 const DK_OUT_KEY = "sloop-deck-out";
 async function dkSink(ask = true) {
-  const ctx = DK.ctx, md = navigator.mediaDevices;
+  const ctx = DK.ctx, md = navigator.mediaDevices, had = DK.sink;
   DK.sink = ""; DK.fmOut = false; DK.outs = [];
   if (!ctx || !ctx.setSinkId || !md || !md.enumerateDevices) { dkRender(); return; }
   if (!DK.devWatch && md.addEventListener) { DK.devWatch = true; md.addEventListener("devicechange", () => dkSink(false)); }
@@ -11992,6 +11994,7 @@ async function dkSink(ask = true) {
     let saved = null;
     try { saved = localStorage.getItem(DK_OUT_KEY); } catch (e) { /* no storage */ }
     const pick = saved === "" ? null : deckPickOut(o, saved || "");     /* "": this device's default, chosen */
+    if (had && !pick) { dkDisarm(); if (DK.playing) dkPlay(false); }   /* (the FM-1's output gone: the song stops, never on to this device's speakers) */
     await ctx.setSinkId(pick ? pick.deviceId : "");
     if (pick) DK.sink = pick.label;
   } catch (e) { DK.sink = ""; }
@@ -12109,15 +12112,21 @@ async function dkListDel(id) {
   DK.list = deckListRemove(DK.list, id);
   if (DK.listId === id) DK.listId = null;
   dkListRender();
-  if (e.file) return;                                   /* (a session-only song: nothing stored) */
+  if (e.file) { dkSongForget(e); return; }              /* (a session-only song: nothing stored) */
   if (!(await dkListStore())) { DK.list = was; DK.listId = cur; dkListRender(); sayK("dkListDelFail", e.name); return; }   /* (list first: never a stored entry without its file) */
   try { await store.delMeta(dkFileKey(id)); } catch (err) { console.warn(err); }   /* (left behind: freed at the next start) */
+  dkSongForget(e);
+}
+/* a song gone from the list: its cues, loops and grid too (unless another entry is the same song) */
+function dkSongForget(e) {
+  if (!e.key || DK.list.some((x) => x.key === e.key)) return;
+  try { localStorage.removeItem(`${DK_KEY}:${e.key}`); } catch (err) { /* no storage */ }
 }
 /* the loaded song's tempo and length on its entry */
 function dkListNote() {
   const s = DK.song;
   if (!s || !DK.listId) return;
-  DK.list = deckListSet(DK.list, DK.listId, { bpm: +s.g.bpm.toFixed(2), dur: s.dur });
+  DK.list = deckListSet(DK.list, DK.listId, { bpm: +s.g.bpm.toFixed(2), dur: s.dur, key: s.key });
   dkListStore();
   dkListRender();
 }
