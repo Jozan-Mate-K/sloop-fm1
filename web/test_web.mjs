@@ -35,7 +35,8 @@ const E = vm.runInNewContext(proto + `
    UP, bank, capturePatch, auditionPatch, startWatch, libraryFile, readLibraryFile, paramKeys, patternFromSteps, stepsFromPattern, upName,
    mixer, GM_DRUM, drumName, parseNotes, fmtValue, F, DRUM_LANES, LV_NAMES, emptyDrum, lockable, MICRO, FC, fillGet, fillSet, pack7, unpack7,
    loudDb, matchGains, withGain, LEVEL_MIN, backupCapture, backupRestore, backupObjects, b64enc, b64dec, FM6, KIT, kitPad, kitZones, kitLen, kitBytes, kitFit, kitSplit, kitLaneOf, kitPlace, zipRead, ROLL, SMF, ARR, mockSettings, fm6CartWrite, fm6CartPreset, fm6CartSlots, fm6CartPresets, DSYN, DSYN_MOCK_NAMES, DSYN_MOCK_KITS, SetGate, bkProjFormat, bkDevFormat, bkFwAtLeast, THEME, FM1_PORT_ED: FM1_PORT, fm1Ports, LOOP, LIVE, LVX, SONGF, songCapture, songLoad, songObjects, KM, BK,
-   DECK, deckBpm, deckGrid, deckBeat, deckTime, deckAutoLoop, deckLoopScale, deckSnap, deckJumpAt, deckRate, deckSync, deckPeaks, DeckWsola })`,
+   DECK, deckBpm, deckGrid, deckBeat, deckTime, deckAutoLoop, deckLoopScale, deckSnap, deckJumpAt, deckRate, deckSync, deckPeaks, deckPickOut, DeckWsola,
+   deckDown, deckBarAt, deckArm, deckLoopBars, deckJoinPos, deckBeatMs })`,
 { setTimeout, clearTimeout, setInterval, clearInterval, console, TextEncoder, TextDecoder, Blob, Response, DecompressionStream });
 
 async function editorMock() {
@@ -1421,11 +1422,70 @@ async function editorV14() {
   run(w5, 20000);
   ok(w4.pos >= 10000 && w4.pos < 20000 + 512 && w5.pos < 20000 && !w5.jump,
     "deck: a loop keeps the player inside it; a jump moves it once, past the point kept");
+  /* the armed start: an armed player is silent up to its frame (the player as it was), then plays as from a start */
+  {
+    const ref = new Float32Array(512), refR = new Float32Array(512), w0 = new E.DeckWsola(x, x, rate);
+    w0.seek(3000);
+    for (let i = 0; i < 512; i += 128) w0.process(ref.subarray(i, i + 128), refR.subarray(i, i + 128));
+    const wa = new E.DeckWsola(x, x, rate), o = new Float32Array(512).fill(9), r = new Float32Array(512).fill(9);
+    wa.seek(3000);
+    wa.startF = 1200;
+    const p0 = wa.playPos, pos0 = wa.pos;
+    wa.process(o.subarray(0, 128), r.subarray(0, 128), 1000);
+    const waited = wa.startF === 1200 && wa.playPos === p0 && wa.pos === pos0;
+    for (let i = 128; i < 512; i += 128) wa.process(o.subarray(i, i + 128), r.subarray(i, i + 128), 1000 + i);
+    let same = true, silent = true;
+    for (let i = 0; i < 200; i++) if (o[i] !== 0 || r[i] !== 0) silent = false;
+    for (let i = 200; i < 512; i++) if (o[i] !== ref[i - 200]) same = false;
+    const wb = new E.DeckWsola(x, x, rate), ob = new Float32Array(512), rb = new Float32Array(512);
+    wb.seek(3000);
+    wb.startF = 99999;
+    for (let i = 0; i < 512; i += 128) wb.process(ob.subarray(i, i + 128), rb.subarray(i, i + 128));
+    ok(waited && silent && same && wa.startF === null && o[300] !== 0 && ob.every((v, i) => v === ref[i]),
+      "deck: an armed start: silence before its frame (the player kept), the song from it (mid-block); without a frame, as before");
+    /* after playing elsewhere: nothing of that place; late: the song as far on as it should be */
+    const wc = new E.DeckWsola(x, x, rate), oc = new Float32Array(512), rc = new Float32Array(512), junk = new Float32Array(700);
+    wc.seek(20000); wc.process(junk, junk);
+    wc.seek(3000); wc.startF = 5000;
+    for (let i = 0; i < 512; i += 128) wc.process(oc.subarray(i, i + 128), rc.subarray(i, i + 128), 5000 + i);
+    const wl = new E.DeckWsola(x, x, rate), ol = new Float32Array(512), rl = new Float32Array(512);
+    wl.seek(3000 - 256); wl.startF = 4744;
+    for (let i = 0; i < 512; i += 128) wl.process(ol.subarray(i, i + 128), rl.subarray(i, i + 128), 5000 + i);
+    ok(oc.every((v, i) => v === ref[i]) && ol.every((v, i) => v === ref[i]),
+      "deck: an armed start after playing elsewhere starts clean; a late one starts as far on as it should");
+  }
+  {
+    const g0 = { bpm: 120, off: 0.1 }, gd = { bpm: 120, off: 0.1, down: 1.12 };   /* (a beat: 0.5 s; gd: bars from beat 2) */
+    const near = (a, b) => Math.abs(a - b) < 1e-9;
+    ok(E.DECK.BAR === 4 && E.deckDown(g0) === 0 && E.deckDown(gd) === 2 && near(E.deckBarAt(g0, 2.37), 2.1) && near(E.deckBarAt(gd, 2.37), 3.1)
+      && near(E.deckBarAt(gd, 0.3), 1.1) && near(E.deckBarAt(gd, 0), 1.1) && near(E.deckBarAt({ bpm: 120, off: 0.1, down: 1.6 }, 0), 1.6),
+      "deck: the downbeat (the first beat, or the one set); the nearest bar, a bar later when before the song");
+    ok(E.deckArm(5.3, 0.5) === 8 && E.deckArm(3.7, 0.5) === 8 && E.deckArm(3.5, 0.5) === 4 && E.deckArm(0, 0.2) === 4 && E.deckArm(-0.04, 0.02) === 0,
+      "deck: armed on the FM-1's first bar past the lead (on a bar: that bar)");
+    const l8 = { in: 2.1, out: 6.1, on: true };
+    ok(E.deckLoopBars(g0, l8) === 2 && E.deckLoopBars(g0, { in: 2.1, out: 3.6 }) === 0 && E.deckLoopBars(g0, { in: 2.1, out: 5.1 }) === 0
+      && E.deckLoopBars(g0, null) === 0 && near(E.deckJoinPos(g0, l8, 8), 2.1) && near(E.deckJoinPos(g0, l8, 4), 4.1)
+      && near(E.deckJoinPos(g0, l8, 12), 4.1) && near(E.deckJoinPos(g0, { in: 2.1, out: 3.6 }, 4), 2.1),
+      "deck: a loop in whole bars (8 beats: 2; 3 or 6: none); joined in its phase by the FM-1's bar count (else from its start)");
+    const c = { n: 10, t: 1000, per: 20.833 };
+    ok(near(E.deckBeatMs(c, 1), 1000 + 6 + 14 * 20.833) && near(E.deckBeatMs({ n: 24, t: 500, per: 25 }, 1), 506),
+      "deck: when a clock beat is heard at the FM-1 (its pulse's time, +6 ms)");
+  }
   const pk = E.deckPeaks(Float32Array.of(0, 0.5, -0.9, 0.1), 2);
   ok(pk[0] === 0.5 && Math.abs(pk[1] - 0.9) < 1e-6, "deck: the overview's peaks");
+  /* the output: the one chosen before (by its label), else the FM-1 by its name (Linux names it from the USB ID database) */
+  const outs = [{ deviceId: "a", label: "Speakers" }, { deviceId: "b", label: "pid.codes Test PID Analog Stereo" },
+    { deviceId: "c", label: "Felucca FM-1" }, { deviceId: "d", label: "HDMI" }];
+  ok(E.deckPickOut(outs, "HDMI").deviceId === "d" && E.deckPickOut(outs, "").deviceId === "b"
+    && E.deckPickOut(outs, "gone").deviceId === "b" && E.deckPickOut([outs[2], outs[0]], "").deviceId === "c"
+    && E.deckPickOut([outs[0], outs[3]], "") === null && E.deckPickOut([outs[0], outs[3]], "gone") === null,
+    "deck: the output chosen before wins; else the FM-1 by its name (pid.codes Test PID, Felucca); none: null");
   /* the page: the deck's strings used are in both languages (the general check), the worklet built from the class */
   ok(/\$\{DeckWsola\.toString\(\)\}/.test(html) && /registerProcessor\("sloop-deck"/.test(html) && /setSinkId/.test(html) && /e\.data\[0\] >= 0xF8/.test(html),
     "deck: the worklet runs DeckWsola; the FM-1's output picked by setSinkId; the MIDI clock reaches the deck");
+  ok(/if \("start" in m\) \{ w\.startF = m\.start; this\.play = true; \}/.test(html) && /w\.process\(o\[0\]\[0\], o\[0\]\[1\], currentFrame\)/.test(html)
+    && /postMessage\(\{ ratio, seek: pos \* s\.rate, start: frame \}\)/.test(html) && /if \(m\.go != null && DK\.armed && DK\.armed\.frame === m\.go\)/.test(html),
+    "deck: the armed start reaches the worklet (start: a frame, currentFrame passed) and its start comes back");
 }
 async function editorV13() {
   const C = E.CMD, ec = readFileSync(join(HERE, "../firmware/src/editor.c"), "utf8"), kc = readFileSync(join(HERE, "../firmware/src/editor_kmac.c"), "utf8");
