@@ -36,7 +36,7 @@ const E = vm.runInNewContext(proto + `
    mixer, GM_DRUM, drumName, parseNotes, fmtValue, F, DRUM_LANES, LV_NAMES, emptyDrum, lockable, MICRO, FC, fillGet, fillSet, pack7, unpack7,
    loudDb, matchGains, withGain, LEVEL_MIN, backupCapture, backupRestore, backupObjects, b64enc, b64dec, FM6, KIT, kitPad, kitZones, kitLen, kitBytes, kitFit, kitSplit, kitLaneOf, kitPlace, zipRead, ROLL, SMF, ARR, mockSettings, fm6CartWrite, fm6CartPreset, fm6CartSlots, fm6CartPresets, DSYN, DSYN_MOCK_NAMES, DSYN_MOCK_KITS, SetGate, bkProjFormat, bkDevFormat, bkFwAtLeast, THEME, FM1_PORT_ED: FM1_PORT, fm1Ports, LOOP, LIVE, LVX, SONGF, songCapture, songLoad, songObjects, KM, BK,
    DECK, deckBpm, deckGrid, deckBeat, deckTime, deckAutoLoop, deckLoopScale, deckSnap, deckJumpAt, deckRate, deckSync, deckPeaks, deckPickOut, DeckWsola,
-   deckDown, deckBarAt, deckArm, deckLoopBars, deckJoinPos, deckBeatMs, deckCue, deckReloop })`,
+   deckDown, deckBarAt, deckArm, deckLoopBars, deckJoinPos, deckBeatMs, deckCue, deckReloop, deckListAdd, deckListRemove, deckListSet, deckListKept })`,
 { setTimeout, clearTimeout, setInterval, clearInterval, console, TextEncoder, TextDecoder, Blob, Response, DecompressionStream });
 
 async function editorMock() {
@@ -1533,6 +1533,27 @@ async function editorV14() {
       && /function dkShow\(\)/.test(html) && /DK\.built !== dev \|\| DK\.lang !== lang/.test(html) && !/dkBuild\(\)/.test(lvb)
       && /tab !== "live" && tab !== "deck"/.test(html) && /DK\.spkAt > 1000 && tab === "deck"/.test(html),
       "deck: its own page (DECK), rebuilt per connection and language; LIVE's state polled there; not on LIVE");
+  }
+  {   /* the song list: pure helpers (never in place), stored in IndexedDB "meta" */
+    const a = { id: "a", name: "A.mp3", size: 1 }, b = { id: "b", name: "B.wav", size: 2 }, f = { name: "C.mp3" };
+    const l0 = [a], l1 = E.deckListAdd(l0, [b, { ...a, name: "dup" }, null, { name: "no id" }, { id: "c", name: "C.mp3", size: 3, file: f }]);
+    ok(l0.length === 1 && l1.length === 3 && l1.map((e) => e.id).join() === "a,b,c" && l1[0].name === "A.mp3" && l1[1] !== b
+      && E.deckListAdd(l1, [b]).length === 3 && E.deckListAdd([], undefined).length === 0,
+      "deck list: add appends new ids only (no duplicate, none without an id), a copy");
+    const l2 = E.deckListSet(l1, "b", { bpm: 124.5, dur: 200 }), l3 = E.deckListRemove(l2, "a");
+    ok(l1[1].bpm === undefined && l2[1].bpm === 124.5 && l2[1].dur === 200 && l2[1].name === "B.wav" && l2[0] === l1[0]
+      && l3.map((e) => e.id).join() === "b,c" && l2.length === 3 && E.deckListRemove(l3, "zz").length === 2 && E.deckListSet(l3, "zz", { bpm: 1 }).every((e, k) => e === l3[k]),
+      "deck list: set patches one entry, remove drops one (unknown id: unchanged), not in place");
+    const kept = E.deckListKept(l2);
+    ok(kept.length === 2 && kept.map((e) => e.id).join() === "a,b" && kept.every((e) => !("file" in e)) && kept[1].bpm === 124.5 && l2[2].file === f,
+      "deck list: stored without the songs kept in memory only (no file in the record)");
+    const dkl = html.slice(html.indexOf("const DK_LIST"), html.indexOf("function dkListNote()"));
+    ok(/type: "file", accept: "audio\/\*", multiple: true/.test(html) && /dkAdd\(fs\)/.test(html) && /const DK_LIST = "deck-list", dkFileKey = \(id\) => `deck-file:\$\{id\}`/.test(html)
+      && /store\.setMeta\(DK_LIST, deckListKept\(DK\.list\)\)/.test(dkl) && /store\.getMeta\(DK_LIST\)/.test(dkl) && /store\.getMeta\(dkFileKey\(id\)\)/.test(dkl)
+      && /store\.delMeta\(dkFileKey/.test(dkl) && /delMeta: \(k\) => tx\("meta", "readwrite", \(os\) => os\.delete\(k\)\)/.test(html)
+      && /navigator\.storage\.persist\(\)/.test(dkl) && /indexedDB\.open\("felucca-editor", 1\)/.test(html)
+      && /replaceChildren\(dkBuild\(\), dkListBuild\(\)\)/.test(html) && /if \(!e \|\| DK\.playing \|\| DK\.armed \|\| DK\.busy\) return;/.test(dkl),
+      "deck list: several files picked, stored in IndexedDB meta (deck-list, deck-file:<id>, DB still v1), not loaded while playing");
   }
 }
 async function editorV13() {
