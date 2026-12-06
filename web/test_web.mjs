@@ -36,7 +36,7 @@ const E = vm.runInNewContext(proto + `
    mixer, GM_DRUM, drumName, parseNotes, fmtValue, F, DRUM_LANES, LV_NAMES, emptyDrum, lockable, MICRO, FC, fillGet, fillSet, pack7, unpack7,
    loudDb, matchGains, withGain, LEVEL_MIN, backupCapture, backupRestore, backupObjects, b64enc, b64dec, FM6, KIT, kitPad, kitZones, kitLen, kitBytes, kitFit, kitSplit, kitLaneOf, kitPlace, zipRead, ROLL, SMF, ARR, mockSettings, fm6CartWrite, fm6CartPreset, fm6CartSlots, fm6CartPresets, DSYN, DSYN_MOCK_NAMES, DSYN_MOCK_KITS, SetGate, bkProjFormat, bkDevFormat, bkFwAtLeast, THEME, FM1_PORT_ED: FM1_PORT, fm1Ports, LOOP, LIVE, LVX, SONGF, songCapture, songLoad, songObjects, KM, BK,
    DECK, deckBpm, deckGrid, deckBeat, deckTime, deckAutoLoop, deckLoopScale, deckSnap, deckJumpAt, deckRate, deckSync, deckPeaks, deckPickOut, DeckWsola,
-   deckDown, deckBarAt, deckArm, deckLoopBars, deckJoinPos, deckBeatMs })`,
+   deckDown, deckBarAt, deckArm, deckLoopBars, deckJoinPos, deckBeatMs, deckCue, deckReloop })`,
 { setTimeout, clearTimeout, setInterval, clearInterval, console, TextEncoder, TextDecoder, Blob, Response, DecompressionStream });
 
 async function editorMock() {
@@ -1379,9 +1379,16 @@ async function editorV14() {
   /* the grid, loops and cues */
   const g = { bpm: 120, off: 0.1 };
   const l1 = E.deckAutoLoop(g, 2.37, 4), lq = E.deckAutoLoop(g, 2.37, 0.25), ld = E.deckLoopScale(l1, 2), lh = E.deckLoopScale(l1, 0.5);
+  { const l0 = E.deckAutoLoop(g, 0.05, 4); ok(Math.abs(l0.in - 0.1) < 1e-9 && Math.abs(l0.out - 2.1) < 1e-9, "deck: an auto loop before the first beat starts on it (not before the song)"); }
   ok(E.deckBeat(g, 0.6) === 1 && E.deckTime(g, 4) === 2.1 && Math.abs(l1.in - 2.1) < 1e-9 && Math.abs(l1.out - 4.1) < 1e-9 && l1.on
     && Math.abs(lq.in - 2.35) < 1e-9 && Math.abs(lq.out - 2.475) < 1e-9 && Math.abs(ld.out - 6.1) < 1e-9 && Math.abs(lh.out - 3.1) < 1e-9 && lh.in === l1.in,
     "deck: beats on the grid; auto loops from the beat (or the 1/4 beat) the song is in; ×2 / ÷2 from the loop's start");
+  ok(E.deckCue(2.5) === 2.5 && E.deckCue(0) === 0 && js(E.deckCue({ in: 1, out: 3, on: true })) === js({ in: 1, out: 3 })
+    && [null, undefined, -1, NaN, Infinity, "2", { in: 3, out: 3 }, { in: 3, out: 1 }, { in: NaN, out: 2 }, { in: 1 }, [1, 2]].every((v) => E.deckCue(v) === null),
+    "deck: a saved hot cue: a point, a loop { in, out }, else nothing");
+  const rl = { in: 2, out: 4, on: true };
+  ok(!E.deckReloop(rl, 1).jump && !E.deckReloop(rl, 2).jump && !E.deckReloop(rl, 3.9).jump && E.deckReloop(rl, 4).jump && E.deckReloop(rl, 9).jump,
+    "deck: reloop jumps back only from past the loop's end (before or inside it: it plays into it)");
   ok(Math.abs(E.deckSnap(g, 2.33, true) - 2.1) < 1e-9 && E.deckSnap(g, 2.33, false) === 2.33 && Math.abs(E.deckJumpAt(g, 2.33, true) - 2.6) < 1e-9
     && Math.abs(E.deckJumpAt(g, 2.6, true) - 2.6) < 1e-9 && E.deckJumpAt(g, 2.33, false) === 2.33,
     "deck: a cue on the nearest beat with quantize; a jump at the next beat (now, on a beat)");
@@ -1422,6 +1429,40 @@ async function editorV14() {
   run(w5, 20000);
   ok(w4.pos >= 10000 && w4.pos < 20000 + 512 && w5.pos < 20000 && !w5.jump,
     "deck: a loop keeps the player inside it; a jump moves it once, past the point kept");
+  /* a loop wraps only a playhead that reaches its end from inside or before it: turned on past its end, it waits */
+  {
+    const L = () => ({ in: 10000, out: 20000, on: true });
+    const blocks = (w, n, f) => { const o = new Float32Array(128), r = new Float32Array(128); for (let i = 0; i < n; i += 128) { w.process(o, r); f && f(w, i); } };
+    const wp = new E.DeckWsola(x, x, rate);
+    wp.seek(30000); wp.loop = L();
+    blocks(wp, 10000);
+    const wb = new E.DeckWsola(x, x, rate);
+    wb.seek(5000); wb.loop = L();
+    let inside = true;
+    blocks(wb, 44100, (w, i) => { if (i >= 15000 && (w.pos < 10000 || w.pos >= 20000 + 512)) inside = false; });
+    const wj = new E.DeckWsola(x, x, rate);
+    wj.seek(30000); wj.loop = L(); wj.jump = { at: 32000, to: 10000 };
+    let back = true;
+    blocks(wj, 44100, (w, i) => { if (i >= 3000 && (w.pos < 10000 || w.pos >= 20000 + 512)) back = false; });
+    const wn = new E.DeckWsola(x, x, rate);
+    wn.seek(12000); wn.loop = L(); wn.jump = { at: 25000, to: 40000 };
+    blocks(wn, 10000);
+    ok(wp.pos > 39000 && inside && back && !wj.jump && !wn.jump && wn.pos >= 40000 && wn.pos < 40000 + 10000,
+      "deck: a loop turned on past its end waits (the song plays on); from before it, it plays into it and loops; past its end, a jump to its start, then it loops; a jump it never reaches, at its end");
+    /* the playhead in a loop that is made smaller under it (÷2, OUT on the beat just gone): told so (wrap), it folds in with
+       its phase; a jump overshooting a loop shorter than a frame hop is folded in too */
+    const wh = new E.DeckWsola(x, x, rate);
+    wh.seek(17000); wh.loop = { in: 10000, out: 15000, on: true }; wh.last = wh.loop.in;   /* (the page's { loop, wrap: true }) */
+    blocks(wh, 128);
+    const folded = wh.pos >= 10000 && wh.pos < 15000 + 512 && Math.abs((wh.at - 10000) - (17000 - 15000)) < 520;
+    let held = true;
+    blocks(wh, 44100, (w) => { if (w.pos < 10000 || w.pos >= 15000 + 512) held = false; });
+    const wo = new E.DeckWsola(x, x, rate);
+    wo.seek(9000); wo.loop = { in: 20000, out: 20300, on: true }; wo.jump = { at: 9100, to: 20000 };
+    let tiny = true;
+    blocks(wo, 20000, (w, i) => { if (i >= 2000 && (w.pos < 20000 || w.pos >= 20300 + 600)) tiny = false; });
+    ok(folded && held && tiny, "deck: a loop made smaller under the playhead folds it in with its phase; a jump into a loop shorter than its overshoot stays in it");
+  }
   /* the armed start: an armed player is silent up to its frame (the player as it was), then plays as from a start */
   {
     const ref = new Float32Array(512), refR = new Float32Array(512), w0 = new E.DeckWsola(x, x, rate);
@@ -1486,6 +1527,13 @@ async function editorV14() {
   ok(/if \("start" in m\) \{ w\.startF = m\.start; this\.play = true; \}/.test(html) && /w\.process\(o\[0\]\[0\], o\[0\]\[1\], currentFrame\)/.test(html)
     && /postMessage\(\{ ratio, seek: pos \* s\.rate, start: frame \}\)/.test(html) && /if \(m\.go != null && DK\.armed && DK\.armed\.frame === m\.go\)/.test(html),
     "deck: the armed start reaches the worklet (start: a frame, currentFrame passed) and its start comes back");
+  {   /* DECK: its own page, LIVE's state read there; LIVE no longer builds the deck */
+    const lvb = html.slice(html.indexOf("function lvBuild()"), html.indexOf("function lvStrip("));
+    ok(/id="p-deck" data-tab="deck"/.test(html) && /<div id="dk"><\/div>/.test(html) && /if \(want === "deck" && ready\) dkShow\(\); else dkHide\(\);/.test(html)
+      && /function dkShow\(\)/.test(html) && /DK\.built !== dev \|\| DK\.lang !== lang/.test(html) && !/dkBuild\(\)/.test(lvb)
+      && /tab !== "live" && tab !== "deck"/.test(html) && /DK\.spkAt > 1000 && tab === "deck"/.test(html),
+      "deck: its own page (DECK), rebuilt per connection and language; LIVE's state polled there; not on LIVE");
+  }
 }
 async function editorV13() {
   const C = E.CMD, ec = readFileSync(join(HERE, "../firmware/src/editor.c"), "utf8"), kc = readFileSync(join(HERE, "../firmware/src/editor_kmac.c"), "utf8");
@@ -1663,7 +1711,7 @@ function editorTabs() {
   const tabs = [...html.matchAll(/<button role="tab" data-tab="(\w+)"/g)].map((x) => x[1]);
   const panels = [...html.matchAll(/<section class="panel" id="p-(\w+)" data-tab="(\w+)"/g)].map((x) => [x[1], x[2]]);
   const TABS = JSON.parse((/const TABS = (\[[^\]]*\]);/.exec(html) || [])[1] || "[]");
-  ok(tabs.length === 12 && js(tabs) === js(TABS) && js(panels.map((x) => x[1])) === js(TABS) && panels.every(([a, b]) => a === b),
+  ok(tabs.length === 13 && js(tabs) === js(TABS) && js(panels.map((x) => x[1])) === js(TABS) && panels.every(([a, b]) => a === b),
     `editor: ${tabs.length} tabs, one panel each (${tabs.join(" ")})`);
   ok(/localStorage\.setItem\(TAB_KEY/.test(html) && /try \{ localStorage/.test(html) && /history\.replaceState\([^)]*"#" \+ name\)/.test(html)
     && /addEventListener\("hashchange"/.test(html), "editor: last tab in localStorage (try/catch) and in the URL hash");
