@@ -24,7 +24,7 @@
  * editor plays a song into it; audio.c adds it to the output after the effects (spk_mix). spk_service takes
  * one packet per USB frame into a ring (TIMER5, nested in the render too, as uac_service); the render reads
  * the ring through a resampler whose ratio follows the ring's fill, so the host's clock and the I2S clock
- * need not agree and 48 kHz plays at 44.1. */
+ * need not agree and 48 kHz plays at 44.1. Menu USB RATE 44.1 leaves the output out (rate_desc, SPK_ON). */
 #include "../hal/fm1_usb.h"   /* registers; relative, so the loader and the host tests find it too */
 #ifndef FELUCCA_CDC
 #define FELUCCA_CDC 0
@@ -222,7 +222,12 @@ static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
 #define CDC_IF (2 + FELUCCA_UAC + FELUCCA_UAC_OUT)
 #define UAC_AS_IF 2u
 #define UAC_SPK_IF 3u
-#define UAC_ISO_EP(e) ((e) == 0x84u || (FELUCCA_UAC_OUT && (e) == 0x04u))   /* EP4 IN, EP4 OUT */
+#if FELUCCA_UAC_OUT && FELUCCA_UAC_48K
+#define SPK_ON (usb_rate_mode != 1u)   /* the audio output offered: not with menu USB RATE 44.1 (rate_desc) */
+#else
+#define SPK_ON FELUCCA_UAC_OUT
+#endif
+#define UAC_ISO_EP(e) ((e) == 0x84u || (SPK_ON && (e) == 0x04u))   /* EP4 IN, EP4 OUT */
 #define UAC_AS_LEN (74 + 3 * FELUCCA_UAC_48K)          /* an audio streaming direction: AC header byte, 2 terminals,
                                                         * 2 interface settings, AS general, format, endpoints */
 #define CFG_LEN (101 + 74 * FELUCCA_CDC + UAC_AS_LEN * (FELUCCA_UAC + FELUCCA_UAC_OUT))
@@ -302,7 +307,7 @@ static const uint8_t CFG_DESC[] = {
     7, 0x25, 1, 0x01, 0, 0, 0,                          /* CS endpoint: sampling frequency control */
 #endif
 #if FELUCCA_CDC
-    8, 0x0B, CDC_IF, 2, 2, 2, 1, 0,                     /* IAD: CDC ACM (IF 2-3, 3-4) */
+    8, 0x0B, CDC_IF, 2, 2, 2, 1, 0,                     /* IAD: CDC ACM (IF 2-3, 3-4, 4-5) */
     9, 4, CDC_IF, 0, 1, 2, 2, 1, 0,                     /* communication */
     5, 0x24, 0x00, 0x10, 0x01,                          /* header 1.10 */
     5, 0x24, 0x01, 0x00, CDC_IF + 1,                    /* call management: the data IF */
@@ -357,10 +362,13 @@ static const uint8_t STR2[] = {16, 3, 'F', 0, 'e', 0, 'l', 0, 'u', 0, 'c', 0, 'c
  * distorted, while a computer records clean). main.c sets usb_rate_mode before usb_start; a change takes effect
  * at the next start, as USB SERIAL does (the host reads the descriptors when the FM-1 appears).
  *   0 AUTO  44.1 and 48 kHz, the host picks: the descriptors of 2.5 / 2.6 (2.7.2: with the AC collection's new
- *           order, bcdDevice x.28);
- *   1 44.1  44.1 kHz only: the descriptors of a FELUCCA_UAC_48K=0 build (SLOOP 2.4's) byte for byte: the format
- *           of one rate, packets of 46 frames at most, bcdDevice x.1x; the resampler never runs, the samples
- *           go out as rendered;
+ *           order, bcdDevice x.28; the song deck's audio output: x.2C);
+ *   1 44.1  44.1 kHz only, and no audio output: the descriptors of a FELUCCA_UAC_48K=0 FELUCCA_UAC_OUT=0 build
+ *           byte for byte (SLOOP 2.4's layout with 2.7.2's collection order: what this entry gave before the
+ *           song deck; tests/run_tests.sh compares them, with CDC, without, and USB SERIAL OFF): the format of one
+ *           rate, packets of 46 frames at most, interface 3, the terminals 3 and 4 left out (CDC's interfaces
+ *           move down one: 3-4), bcdDevice x.18; the resampler never runs, the samples go out as rendered; the
+ *           requests for the audio output (interface 3 alt 1, EP 0x04) stall: SPK_ON;
  *   2 48    48 kHz only (bcdDevice x.3x, a version of its own: hosts cache descriptors per version).
  * The copies are made from the descriptors above (CDC or not) when the host asks for them. */
 static uint8_t usb_rate_mode;
@@ -369,17 +377,31 @@ static void rate_desc(const uint8_t **d, uint16_t *l, int cfg)
 {
     const uint8_t *src = *d;
     uint32_t n = *l, off, k = 0;
+#if FELUCCA_UAC_OUT
+    uint32_t ifn = 0xFFu, i, j, t;                     /* ifn: the interface the descriptors belong to */
+#endif
     if (!usb_rate_mode || usb_rate_mode > 2u)
         return;
     if (!cfg) {
         memcpy(dev_rate, src, 18);
-        dev_rate[12] = (uint8_t)(usb_rate_mode == 1u ? dev_rate[12] - 0x10u : dev_rate[12] + 0x10u);
+        /* 44.1: -0.10, and -0.04 with the audio output left out; 48: +0.10 */
+        dev_rate[12] = (uint8_t)(usb_rate_mode == 1u ? dev_rate[12] - 0x10u - 0x04u * FELUCCA_UAC_OUT
+                                                     : dev_rate[12] + 0x10u);
         *d = dev_rate;
         return;
     }
     for (off = 0; off < n && src[off] >= 2u && off + src[off] <= n; off += src[off]) {
         const uint8_t *p = src + off;
         uint8_t *q = cfg_rate + k;
+#if FELUCCA_UAC_OUT
+        if (p[1] == 4u)
+            ifn = p[2];
+        else if (p[1] == 0x0Bu)
+            ifn = 0xFFu;                               /* (an IAD: another function's interfaces follow) */
+        if (usb_rate_mode == 1u && (ifn == UAC_SPK_IF || (ifn == 0u && p[1] == 0x24u &&
+                                    ((p[2] == 2u && p[3] == 3u) || (p[2] == 3u && p[3] == 4u)))))
+            continue;                                  /* no audio output: interface 3, terminals 3 and 4 */
+#endif
         if (p[0] == 14u && p[1] == 0x24u && p[2] == 2u && p[3] == 1u && p[7] == 2u) {   /* type I: one rate */
             memcpy(q, p, 11);
             q[0] = 11u;
@@ -395,7 +417,33 @@ static void rate_desc(const uint8_t **d, uint16_t *l, int cfg)
             q[4] = (uint8_t)((46u * 4u) & 0xFFu);
             q[5] = (uint8_t)((46u * 4u) >> 8);
         }
+#if FELUCCA_UAC_OUT
+        if (usb_rate_mode == 1u) {                     /* without interface 3, the numbers after it move down */
+            if (p[1] == 2u) {
+                q[4]--;                                /* bNumInterfaces */
+            } else if (p[1] == 0x0Bu && !p[2]) {
+                q[3]--;                                /* the audio IAD: IF 0-2 */
+            } else if ((p[1] == 0x0Bu || p[1] == 4u) && p[2] > UAC_SPK_IF) {
+                q[2]--;                                /* CDC's IAD and interfaces */
+            } else if (p[1] == 0x24u && ifn == 0u && p[2] == 1u) {   /* AC header: 3 out of the collection */
+                for (i = j = 8u; i < p[0]; i++)
+                    if (p[i] != UAC_SPK_IF)
+                        q[j++] = p[i];
+                t = (uint32_t)(p[5] | p[6] << 8) - (1u + 12u + 9u);   /* (its entry, terminals 3 and 4) */
+                q[0] = (uint8_t)j;
+                q[5] = (uint8_t)(t & 0xFFu);
+                q[6] = (uint8_t)(t >> 8);
+                q[7] = (uint8_t)(j - 8u);
+            } else if (p[1] == 0x24u && ifn == CDC_IF && (p[2] == 1u || p[2] == 6u)) {
+                q[4]--;                                /* call management: the data IF; union: the subordinate */
+                if (p[2] == 6u)
+                    q[3]--;                            /* union: the control IF */
+            }
+        }
+        k += q[0];
+#else
         k += p[0];
+#endif
     }
     cfg_rate[2] = (uint8_t)(k & 0xFFu);
     cfg_rate[3] = (uint8_t)(k >> 8);
@@ -751,7 +799,7 @@ static void ep0_service(void)
         }
 #endif
 #if FELUCCA_UAC_OUT
-        if (s[4] == UAC_SPK_IF && wvalue <= 1u && usb.config) {
+        if (s[4] == UAC_SPK_IF && SPK_ON && wvalue <= 1u && usb.config) {   /* (else CDC's or none) */
             spk_stream(wvalue);
             goto ack;
         }
@@ -769,7 +817,7 @@ static void ep0_service(void)
         }
 #endif
 #if FELUCCA_UAC_OUT
-        if (s[4] == UAC_SPK_IF) {
+        if (s[4] == UAC_SPK_IF && SPK_ON) {
             e0_send((const uint8_t *)&spk.alt, 1, wlength);
             return;
         }

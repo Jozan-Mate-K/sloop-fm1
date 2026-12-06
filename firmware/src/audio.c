@@ -44,12 +44,14 @@ static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 
     uint32_t i;
     int aclk_on, aclk_left;
     mix_block(out, n);
-#if FELUCCA_UAC_OUT
-    spk_mix(out, usb_full_now ? usb_out : 0, n);        /* the song deck (USB audio output): after the effects, before
-                                                         * the USB input and ACLK (the click channel stays a pulse) */
-#endif
 #if FELUCCA_UAC
     uac_tap(usb_full_now ? usb_out : out, n);           /* the USB audio input: the master output, or at full level */
+#endif
+#if FELUCCA_UAC_OUT
+    spk_mix(out, 0, n);                                 /* the song deck (USB audio output): after the effects and after
+                                                         * the USB input (what comes in over USB never goes back out:
+                                                         * no loop through a host that monitors the input), before ACLK
+                                                         * (the click channel stays a pulse) */
 #endif
     aclk_on = song.g[G_ACLK] != 0;                      /* one channel is the sync click, the other a mono sum */
     aclk_left = song.g[G_ACLKCH] != 0;                  /* SIDE: 0 the click on RIGHT (Volca), 1 on LEFT (Pocket Operator) */

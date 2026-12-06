@@ -141,15 +141,28 @@ $CC -DT_CDC=0 -DHALF_FRAMES=$HALF -o "$OUT/uac_test_nocdc" tests/uac_test.c -lm
 run "USB audio input: descriptors (without CDC), ring and packets" "$OUT/uac_test_nocdc"
 $CC -DT_CDC=2 -DHALF_FRAMES=$HALF -o "$OUT/uac_test_seroff" tests/uac_test.c -lm
 run "USB audio input: descriptors (CDC built in, menu USB SERIAL OFF), ring and packets" "$OUT/uac_test_seroff"
+# the device and configuration descriptors two uac_test builds present (UAC_DUMP=1): the same bytes (and some:
+# a build that failed prints none)
+same_desc() {
+    a=$(UAC_DUMP=1 "$1" | tail -n 2) && b=$(UAC_DUMP=1 "$2" | tail -n 2) && [ -n "$a" ] && [ "$a" = "$b" ] && echo same
+}
 run "USB SERIAL OFF: the descriptors of a build without CDC, byte for byte" \
-    sh -c "[ \"\$(UAC_DUMP=1 '$OUT/uac_test_seroff' | tail -n 2)\" = \"\$(UAC_DUMP=1 '$OUT/uac_test_nocdc' | tail -n 2)\" ] && echo same"
-$CC -DT_CDC=2 -DT_RATE=1 -DHALF_FRAMES=$HALF -o "$OUT/uac_test_441" tests/uac_test.c -lm
-run "USB audio input, menu USB RATE 44.1 (2.7): descriptors, ring and packets" "$OUT/uac_test_441"
+    same_desc "$OUT/uac_test_seroff" "$OUT/uac_test_nocdc"
 $CC -DT_CDC=1 -DT_RATE=2 -DHALF_FRAMES=$HALF -o "$OUT/uac_test_48" tests/uac_test.c -lm
 run "USB audio input, menu USB RATE 48 (2.7): descriptors, ring and packets" "$OUT/uac_test_48"
-$CC -w -DT_CDC=0 -DFELUCCA_UAC_48K=0 -DHALF_FRAMES=$HALF -o "$OUT/uac_test_no48" tests/uac_test.c -lm
-run "USB RATE 44.1: the descriptors of a build without 48 kHz (SLOOP 2.4), byte for byte" \
-    sh -c "[ \"\$(UAC_DUMP=1 '$OUT/uac_test_441' | tail -n 2)\" = \"\$(UAC_DUMP=1 '$OUT/uac_test_no48' | tail -n 2)\" ] && echo same"
+# menu USB RATE 44.1 (2.7): 44.1 kHz only and no audio output (the song deck's): the descriptors of a build
+# without 48 kHz and without the audio output (SLOOP 2.4's layout), byte for byte: without CDC (T_CDC=0), with
+# (1), CDC built in with USB SERIAL OFF (2: as the build without CDC)
+for c in 0 1 2; do
+    ref=$c; [ $c = 2 ] && ref=0
+    $CC -DT_CDC=$c -DT_RATE=1 -DHALF_FRAMES=$HALF -o "$OUT/uac_test_441_$c" tests/uac_test.c -lm
+    run "USB audio input, menu USB RATE 44.1 (2.7), T_CDC=$c: descriptors, requests, ring and packets" \
+        "$OUT/uac_test_441_$c"
+    $CC -DT_CDC=$c -DFELUCCA_UAC_48K=0 -DFELUCCA_UAC_OUT=0 -DHALF_FRAMES=$HALF -o "$OUT/uac_test_24_$c" tests/uac_test.c -lm
+    run "USB audio input, built without 48 kHz and the audio output, T_CDC=$c" "$OUT/uac_test_24_$c"
+    run "USB RATE 44.1, T_CDC=$c: the descriptors of a build without 48 kHz and the audio output (SLOOP 2.4's layout), byte for byte" \
+        same_desc "$OUT/uac_test_441_$c" "$OUT/uac_test_24_$ref"
+done
 $CC -DHALF_FRAMES=$HALF -o "$OUT/spk_test" tests/spk_test.c -lm
 run "USB audio output (song deck): ring, resampler, drift, fade, clamp" "$OUT/spk_test"
 uac_in_app() { ${CC%% *} -E -Ibuild/gen -Ifirmware/hal -Ifirmware/src firmware/src/felucca.c 2>/dev/null | grep -q uac_service; }
