@@ -146,6 +146,7 @@ static struct {
 #define SPK_STEP(hz) ((uint32_t)(((hz) * 65536ull * 17u + 375000u) / 750000u))   /* Q16, I2S = 750 kHz / 17 */
 _Static_assert(SPK_T + HALF_FRAMES + 2u * UA_MAXF < SPK_N, "the ring holds the target, a render and packets");
 static uint32_t spk_ring[SPK_N];
+#define SPK_AT(i) spk_ring[(i) & (SPK_N - 1u)]   /* a frame of the ring by its running index */
 static volatile uint32_t spk_w, spk_r;   /* spk_r: the oldest frame the interpolator still needs */
 static uint32_t ep4rx[UA_MAXF + 1u] __attribute__((aligned(4)));
 static struct {
@@ -221,6 +222,7 @@ static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
 #define CDC_IF (2 + FELUCCA_UAC + FELUCCA_UAC_OUT)
 #define UAC_AS_IF 2u
 #define UAC_SPK_IF 3u
+#define UAC_ISO_EP(e) ((e) == 0x84u || (FELUCCA_UAC_OUT && (e) == 0x04u))   /* EP4 IN, EP4 OUT */
 #define UAC_AS_LEN (74 + 3 * FELUCCA_UAC_48K)          /* an audio streaming direction: AC header byte, 2 terminals,
                                                         * 2 interface settings, AS general, format, endpoints */
 #define CFG_LEN (101 + 74 * FELUCCA_CDC + UAC_AS_LEN * (FELUCCA_UAC + FELUCCA_UAC_OUT))
@@ -781,7 +783,7 @@ static void ep0_service(void)
         uint32_t ep = s[4] & 0x0Fu, last = 1u;
 #endif
 #if FELUCCA_UAC
-        if (wvalue == 0 && (s[4] == 0x84u || (FELUCCA_UAC_OUT && s[4] == 0x04u)))
+        if (wvalue == 0 && UAC_ISO_EP(s[4]))
             goto ack;                                   /* isochronous: no halt, no toggle */
 #endif
         if (wvalue != 0 || ep > last)
@@ -815,7 +817,7 @@ static void ep0_service(void)
 #endif
 #if FELUCCA_UAC
     case 0x2201:                                        /* SET_CUR, endpoint: sampling frequency */
-        if ((s[4] != 0x84u && !(FELUCCA_UAC_OUT && s[4] == 0x04u)) || s[3] != 1u)
+        if (!UAC_ISO_EP(s[4]) || s[3] != 1u)
             goto stall;
         if (wlength) {
             uac.e0_rx = s[4];                           /* (which endpoint the 3 bytes are for) */
@@ -831,7 +833,7 @@ static void ep0_service(void)
 #if FELUCCA_UAC_48K
         static const uint8_t RATE48[3] = {48000u & 0xFF, (48000u >> 8) & 0xFF, 48000u >> 16};
 #endif
-        if ((s[4] != 0x84u && !(FELUCCA_UAC_OUT && s[4] == 0x04u)) || s[3] != 1u)
+        if (!UAC_ISO_EP(s[4]) || s[3] != 1u)
             goto stall;
 #if FELUCCA_UAC_48K
         if (s[1] == 0x81u ? (s[4] == 0x84u ? uac.r48 : SPK_R48) != 0u : s[1] == 0x83u ? usb_rate_mode != 1u : usb_rate_mode == 2u) {
@@ -1355,7 +1357,7 @@ static void spk_take(const uint32_t *p, uint32_t n)    /* one packet of n frames
         spk.drops++;
     } else {
         for (i = 0; i < n; i++)
-            spk_ring[(w + i) & (SPK_N - 1u)] = p[i];
+            SPK_AT(w + i) = p[i];
         RING_PUBLISH();
         spk_w = w + n;
     }
@@ -1444,8 +1446,7 @@ static __attribute__((noinline)) void spk_mix(int32_t *out, int32_t *out2, uint3
             spk.unders++;
         }
         if (spk.play) {
-            uint32_t a = spk_ring[r & (SPK_N - 1u)], b = spk_ring[(r + 1u) & (SPK_N - 1u)];
-            uint32_t c = spk_ring[(r + 2u) & (SPK_N - 1u)], d = spk_ring[(r + 3u) & (SPK_N - 1u)];
+            uint32_t a = SPK_AT(r), b = SPK_AT(r + 1u), c = SPK_AT(r + 2u), d = SPK_AT(r + 3u);
             int32_t t = (int32_t)(f >> 4);
             spk.hl = l = spk_herm((int16_t)a, (int16_t)b, (int16_t)c, (int16_t)d, t);
             spk.hr = rr = spk_herm((int16_t)(a >> 16), (int16_t)(b >> 16), (int16_t)(c >> 16), (int16_t)(d >> 16), t);
