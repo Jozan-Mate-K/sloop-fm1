@@ -595,6 +595,16 @@
   #lv .lvhint { margin: 8px 0 0; }
   #lv button { touch-action: manipulation; }
   .lvneeds { color: var(--t3); border: 1px solid var(--t3); padding: 8px 12px; margin: 0 0 12px; }
+  /* v14: the song deck */
+  .dkcard > .lvgrp { margin-top: 10px; }
+  .dkcard .dkname { color: var(--fg); overflow-wrap: anywhere; }
+  .dkcard .dkwave { display: block; width: 100%; height: 72px; margin-top: 10px; cursor: pointer; touch-action: none; }
+  .dkcard .dkbpm { width: 92px; }
+  .dkcard .dklat { width: 72px; }
+  .dkcard .dkcue { min-width: 44px; border-left: 4px solid var(--c); background: var(--s2); color: var(--dim); }
+  .dkcard .dkcue[aria-pressed="true"] { background: var(--c); color: #000; }
+  .dkcard .dkout { margin: 0; }
+  .dkcard .dkout.warn { color: var(--t3); }
   .lvgrp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .lvtrans { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; }
   html.lvfocus .lvtrans { position: sticky; top: 0; z-index: 4; }
@@ -743,6 +753,14 @@
   .lvptab { padding: 4px 10px; }
   #lv .lvptab[aria-selected="true"] { background: var(--c); color: #000; }
   .lvxgrp { margin-top: 8px; }
+  .kmtgt { display: inline-flex; align-items: flex-end; gap: 4px; }
+  .fxagrid { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; margin-top: 8px; }
+  .fxacell { min-width: 0; height: 26px; padding: 0; border-radius: 3px; }
+  .fxacell.beat { box-shadow: inset 2px 0 0 var(--line); }
+  .fxacell.bar { box-shadow: inset 3px 0 0 var(--c); }
+  .fxacell.flush { background: repeating-linear-gradient(135deg, var(--fg) 0 3px, transparent 3px 6px); }
+  .fxalegend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
+  .fxalegend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   .lvxgrp > .dim { display: block; margin-bottom: 2px; text-transform: lowercase; }
   .lvxsel { display: grid; gap: 2px; min-width: 96px; align-self: center; }
   .lvperf .lvknobs { align-items: center; }
@@ -1225,7 +1243,12 @@ const CMD = { INFO: 1, GET: 2, SET: 3, DUMP: 4, DESC: 5, STEP_GET: 6, STEP_SET: 
   FILL_GET: 41, FILL_SET: 42,                         /* v8 (SLOOP 2.4): the steps' fill conditions */
   FM6_GET: 68, FM6_PUT: 69, FM6_LIST: 70, FM6_ERASE: 71,    /* v9 (SLOOP 2.4): the FM6 engine's patches (Felucca 1.0's numbers) */
   DSYN_LIST: 72, DSYN_GET: 73, DSYN_PUT: 74, DSYN_STORE: 75, DSYN_PLAY: 76,   /* v10 (SLOOP 2.5): the SYN drum kits */
-  LIVE: 77 };                                         /* v12 (SLOOP 2.7): the LIVE page (firmware editor_live.c) */
+  LIVE: 77,                                           /* v12 (SLOOP 2.7): the LIVE page (firmware editor_live.c) */
+  KMAC: 78, KMAC_POS: 79, FXA: 80,                   /* v13 (fork): KNOB MACROS, the punch-in FX lanes (firmware editor_kmac.c) */
+  SPK: 81 };                                          /* v14 (fork): the song deck's USB audio output (firmware editor_spk.c) */
+/* v13: KNOB MACROS (4 per track, 2 targets each, amount -64..63 = -100..+100 %) and FX lanes (64 sixteenths: an effect
+   0..26, FLUSH 126 = effects off, EMPTY 127 = nothing written). LANES: 0 the loop playing, 1..4 the sections A..D */
+const KM = { N: 4, OFF: 127, FLUSH: 126, EMPTY: 127, CELLS: 64, LANES: 5 };
 /* v12: LIVE ops (firmware editor_live.c) and the layers its keys reach (seq.c LY_*: 5 SEL, 6 GLO, 7 SAVE) */
 const LIVE = { STATE: 0, PLAY: 1, KEY: 2, FX: 3, REC: 4, UNDO: 5, LY_KEY: 5, LY_MIX: 6, LY_SONG: 7, NFX: 27,
   /* (2.7) the page's own (editor_live.c 6..12): ROLL and ERASE while held, the pattern's tools, a chain of sections, THROW,
@@ -1500,6 +1523,24 @@ const parse = {
     return { id, rc, off, count, data: unpack7(a.slice(r.i)) };
   },
   [CMD.BK_PUT](a) { const r = new Reader(a); return { op: r.b(), id: r.b(), rc: r.b() }; },
+  /* v13: a track's KNOB MACROS: 8 x (target id, 127 off; amount + 64), then the 4 positions */
+  [CMD.KMAC](a) {
+    const r = new Reader(a), o = { track: r.b(), macros: [] };
+    for (let k = 0; k < KM.N; k++) o.macros.push({ t: [0, 1].map(() => { const id = r.b(); return { id: id === KM.OFF ? -1 : id, amt: r.b() - 64 }; }), pos: 0 });
+    for (let k = 0; k < KM.N; k++) o.macros[k].pos = r.b();
+    return o;
+  },
+  [CMD.KMAC_POS](a) { return parse[CMD.KMAC](a); },
+  /* v13: an FX lane: op, lane, rc, on, 64 cells */
+  [CMD.FXA](a) { const r = new Reader(a); return { op: r.b(), lane: r.b(), rc: r.b(), on: !!r.b(), cells: Array.from(a.slice(r.i, r.i + KM.CELLS)) }; },
+  /* v14: the USB audio output: has, alt, r48, play, fill, packets, bad, drops, underruns, starts */
+  [CMD.SPK](a) {
+    const r = new Reader(a), has = !!r.b();
+    if (!has) return { has };
+    const w = () => r.b() | (r.b() << 7);
+    return { has, alt: !!r.b(), r48: !!r.b(), play: !!r.b(), fill: w(), pkts: r.b() | (r.b() << 7) | (r.b() << 14) | (r.b() << 21),
+      bad: w(), drops: w(), unders: w(), starts: w() };
+  },
   /* v5: the drum track's step: the lanes on (16 bits), their levels and ratchets (2 bits each) */
   [CMD.DRUM_STEP](a) {
     const r = new Reader(a);
@@ -1643,6 +1684,12 @@ const req = {
   dsynPlay: (k, lane, vel = 110) => [CMD.DSYN_PLAY, [k & 0x7F, lane & 0x7F, Math.max(1, Math.min(127, vel | 0))]],
   /* v12: LIVE op [, args]: every reply is the live state (parse[CMD.LIVE]) */
   live: (op, ...args) => [CMD.LIVE, [op & 0x7F, ...(args.length ? args : [0]).map((x) => x & 0x7F)]],
+  /* v13: KNOB MACROS (id -1: off; amt -64..63) and FX lanes (op 0 get, 1 clear, 2 write 64 cells) */
+  kmac: (t) => [CMD.KMAC, [t & 3]],
+  kmacSet: (t, k, s, id, amt) => [CMD.KMAC, [t & 3, k & 3, s & 1, id < 0 ? KM.OFF : id & 0x7F, Math.max(0, Math.min(127, amt + 64))]],
+  kmacPos: (t, k, pos) => [CMD.KMAC_POS, [t & 3, k & 3, Math.max(0, Math.min(127, pos | 0))]],
+  fxa: (op, lane, cells) => [CMD.FXA, [op & 3, lane & 7, ...(op === 2 ? Array.from(cells, (c) => c & 0x7F) : [])]],
+  spk: () => [CMD.SPK, []],                           /* v14 */
 };
 
 /* which reply belongs to which request (the device echoes these) */
@@ -1667,6 +1714,8 @@ function replyMatches(cmd, args, a) {
     case CMD.DSYN_GET: return a[0] === args[0];
     case CMD.DSYN_PUT: case CMD.DSYN_PLAY: return a[0] === args[0] && a[1] === args[1];
     case CMD.LIVE: return a[0] === args[0];
+    case CMD.KMAC: case CMD.KMAC_POS: return a[0] === args[0];
+    case CMD.FXA: return a[0] === args[0] && a[1] === args[1];
     default: return true;
   }
 }
@@ -2413,7 +2462,10 @@ function b64dec(s) {
    6..7 the user preset banks, 32..35 the sample slots USR1..4 (35, USR4: SLOOP 2.4) */
 /* RESTORE: the objects in the order they are written back (banks first; 8 = the FM6 patch bank, firmware v9: a
    file without it restores fine, a v8 device gets no object 8 sent; 9 = the SYN drum kits, firmware v10, likewise) */
-const BK = { FORMAT: "sloop-backup", VERSION: 1, SAMPLES: [32, 33, 34, 35], RESTORE: [6, 7, 8, 9, 10, 11, 2, 3, 4, 5, 0, 1] };   /* 10: MIDI LEARN (2.6),
+const BK = { FORMAT: "sloop-backup", VERSION: 1, SAMPLES: [32, 33, 34, 35], RESTORE: [6, 17, 7, 18, 8, 9, 10, 11, 2, 13, 3, 14, 4, 15, 5, 16, 0, 12, 1],
+  SIDE: [12, 13, 14, 15, 16, 17, 18] };   /* v13: each after its own object (a project's restore drops its side record, a
+                                            bank's its tail): 12 the loop's FX lane and KNOB MACROS, 13..16 sections A..D's,
+                                            17, 18 the preset banks' macros */   /* 10: MIDI LEARN (2.6),
                                                        * 11: your theme (2.7, before the settings: they say whether it is shown) */
 class BackupError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 /* read everything; progress(done, total bytes) */
@@ -2484,7 +2536,7 @@ async function backupRestore(rq, file, progress = () => {}) {
     if (!m.has(id)) continue;
     const d = m.get(id);
     let r = parse[CMD.BK_PUT](await rq(req.bkBegin(id, d.length, crc32(d)), { timeout: 1500, retries: 1 }));
-    if ((r.rc === 1 || r.rc === 5) && (id === 8 || id === 9 || id === 10 || id === 11)) continue;   /* a device without the FM6 bank (v8) /
+    if ((r.rc === 1 || r.rc === 5) && (id === 8 || id === 9 || id === 10 || id === 11 || BK.SIDE.includes(id))) continue;   /* (v13: 12..18 to an older device) */   /* a device without the FM6 bank (v8) /
                                                        * the SYN kits (v9) / MIDI LEARN (2.6): skipped (its BK_PUT answers
                                                        * an unknown id's begin with 5) */
     if (r.rc) throw new BackupError("bkWrite", `begin ${id} rc ${r.rc}`);
@@ -2644,7 +2696,9 @@ const mixer = {
    onto an FM-1 (stopped: the commits answer 3 while it plays) every section is written, an empty one as 0 bytes, then
    the loop, then the order into the device's own settings (its colours, calibration... kept). The LIVE page's
    playlist is a list of these files */
-const SONGF = { FORMAT: "sloop-song", VERSION: 1, SECS: [2, 3, 4, 5], ORDER_OFF: 48, ORDER_LEN: 36, PER3: 0x50455233 };
+const SONGF = { FORMAT: "sloop-song", VERSION: 1, SECS: [2, 3, 4, 5], SIDES: [12, 13, 14, 15, 16], ORDER_OFF: 48, ORDER_LEN: 36, PER3: 0x50455233 };
+/* (v13) 12: the loop's FX lane and KNOB MACROS, 13..16: section A..D's, written each after its project (a device before v13
+   has none: skipped) */
 const songOrderOk = (b) => !!b && b.length >= SONGF.ORDER_OFF + SONGF.ORDER_LEN && ((b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0) === SONGF.PER3;
 /* one object, read whole after a LIST (the LIST's item: {id, len, crc}) */
 async function bkReadObj(rq, it) {
@@ -2675,7 +2729,7 @@ async function bkWriteObj(rq, id, d, progress = () => {}) {
 async function songCapture(rq, info, name, progress = () => {}) {
   const L = parse[CMD.BK_LIST](await rq(req.bkList(), { timeout: 5000, retries: 0 }));
   if (L.rc) throw new BackupError("bkRc" + L.rc, `LIST rc ${L.rc}`);
-  const items = L.items.filter((it) => it.id === 0 || it.id === 1 || (SONGF.SECS.includes(it.id) && it.len));
+  const items = L.items.filter((it) => it.id === 0 || it.id === 1 || ((SONGF.SECS.includes(it.id) || SONGF.SIDES.includes(it.id)) && it.len));
   const total = items.reduce((s, it) => s + it.len, 0) || 1, objects = [];
   let done = 0, order = null;
   for (const it of items) {
@@ -2694,7 +2748,7 @@ function songObjects(file) {
   const m = new Map();
   for (const o of file.objects) {
     const d = b64dec(o.data || "");
-    if (!(o.id === 0 || SONGF.SECS.includes(o.id)) || d.length !== o.len || crc32(d) !== (o.crc >>> 0))
+    if (!(o.id === 0 || SONGF.SECS.includes(o.id) || SONGF.SIDES.includes(o.id)) || d.length !== o.len || crc32(d) !== (o.crc >>> 0))
       throw new BackupError("songBadFile", `object ${o.id}: damaged`);
     m.set(o.id, d);
   }
@@ -2707,13 +2761,15 @@ function songObjects(file) {
 async function songLoad(rq, file, progress = () => {}) {
   const { objects: m, order } = songObjects(file);
   const info = parse[CMD.INFO](await rq(req.info(), { timeout: 1000, retries: 2 }));
-  const newest = Math.max(0, ...[...m.values()].map(bkProjFormat));
+  const newest = Math.max(0, ...[0, ...SONGF.SECS].filter((id) => m.has(id)).map((id) => bkProjFormat(m.get(id))));
   if (newest > bkDevFormat(info)) throw new BackupError("bkNewer", `${file.firmware || "?"} > ${info.version}`);
   const total = [...m.values()].reduce((s, d) => s + d.length, 0) || 1;
   let done = 0;
   const step = (n) => { done += n; progress(done, total); };
-  for (const id of SONGF.SECS) await bkWriteObj(rq, id, m.get(id) || new Uint8Array(0), step);
+  const side = info.proto >= 13 ? async (id) => { if (m.has(id)) await bkWriteObj(rq, id, m.get(id), step); } : async () => {};
+  for (const id of SONGF.SECS) { await bkWriteObj(rq, id, m.get(id) || new Uint8Array(0), step); await side(id + 11); }
   await bkWriteObj(rq, 0, m.get(0), step);
+  await side(12);
   if (order) {                                      /* the order, into the settings as the FM-1 has them */
     const L = parse[CMD.BK_LIST](await rq(req.bkList(), { timeout: 5000, retries: 0 }));
     const it = L.rc ? null : L.items.find((x) => x.id === 1);
@@ -2973,7 +3029,7 @@ function makeMockDevice(opt = {}) {
     14, 14, 15, 15, 13, 13, 15, 15, 13, 13, 7, 7, 7, 14, 14, 15, 15];
   const laneOf = (n) => (n < 35 ? 0 : n > 81 ? 13 : LANE_OF_GM[n - 35]);
   const v5 = !opt.legacy && !opt.v3;              /* SLOOP 2.0: steps with level / ratchet, DRUM_STEP, TRACK solo */
-  const mockProto = opt.noBackup ? 5 : opt.v7 ? 7 : opt.v8 ? 8 : opt.v9 ? 9 : opt.v10 ? 10 : opt.v11 ? 11 : 12;   /* INFO's protocol */
+  const mockProto = opt.noBackup ? 5 : opt.v7 ? 7 : opt.v8 ? 8 : opt.v9 ? 9 : opt.v10 ? 10 : opt.v11 ? 11 : opt.v12 ? 12 : opt.v13 ? 13 : 14;   /* INFO's protocol */
   /* the drum step as an old (v1..v4) step: its first 4 lanes as GM notes, ACC when one is hard (editor.c ed_dstep_old) */
   const dOld = (d) => {
     const notes = [];
@@ -3148,6 +3204,11 @@ function makeMockDevice(opt = {}) {
     tracks: [0, 1, 2, 3].map(newTrack), sel: 0, rec: 0, solo: 0,
     g: GP.map((d) => d.def),
     slots: [null, null, null, null],
+    /* v13: KNOB MACROS per track ({id -1 off, amt} x 8, 4 positions), the FX lanes (0 the loop, 1..4 the sections),
+       the side records and bank tails a restore gave (opaque here: firmware checks them) */
+    km: [0, 1, 2, 3].map(() => ({ t: Array.from({ length: 8 }, () => ({ id: -1, amt: 0 })), pos: [0, 0, 0, 0] })),
+    fxa: Array.from({ length: 5 }, () => ({ on: false, cells: new Array(64).fill(127) })),
+    side: new Map(),
     smp: [0, 1, 2, 3].map(() => ({ flash: new Uint8Array(SMP.SLOT_SIZE).fill(0xFF), zones: 0, name: "", len: 0, next: SMP.DATA_OFF })),   /* USR1..4 (2.4: USR4) */
     bank: new Array(opt.slots || 32).fill(null),     /* user presets: {engine, name, p, pattern} */
     fm6bank: new Array(FM6_BANK).fill(null),         /* the FM6 patch bank (fm6_bank.c): packed records */
@@ -3546,6 +3607,7 @@ function makeMockDevice(opt = {}) {
           ...(v10 && st.ml && !mlDefault(st.ml) ? [[10, st.ml.slice()]] : []),   /* MIDI LEARN (2.6): only when not the
                                                                                     * default (editor.c, project.c midi_part_default) */
           ...(v11 && st.theme ? [[11, st.theme.slice()]] : []),   /* your theme (2.7): only when there is one */
+          ...(mockProto >= 13 ? [...st.side].filter(([id, d]) => d.length && (id < 13 || id > 16 || st.slots[id - 13])) : []),   /* v13: 12..18, when there */
           ...st.smp.map((_, k) => [32 + k, st.smp[k].zones ? st.smp[k].flash.slice(0, SMP.DATA_OFF + st.smp[k].len) : new Uint8Array(0)])]);
         st.bkPut = null;
         b(0); b(st.bkSnap.size);
@@ -3565,7 +3627,7 @@ function makeMockDevice(opt = {}) {
         if (opt.noBackup || a.length < 2) return null;
         const op = a[0], id = a[1], r = new Reader(a.slice(2));
         let rc = 1;
-        if (op === 0 && a.length === 12 && [0, 1, 2, 3, 4, 5, 6, 7, ...(v9 ? [8] : []), ...(v10 ? [9, 10] : []), ...(v11 ? [11] : [])].includes(id)) {
+        if (op === 0 && a.length === 12 && [0, 1, 2, 3, 4, 5, 6, 7, ...(v9 ? [8] : []), ...(v10 ? [9, 10] : []), ...(v11 ? [11] : []), ...(mockProto >= 13 ? BK.SIDE : [])].includes(id)) {
           const len = u35dec(r), crc = u35dec(r);
           if ((id >= 2 || len) && len <= 1 << 20) { st.bkPut = { id, len, crc, pos: 0, buf: new Uint8Array(len) }; st.bkSnap = null; rc = 0; }
         } else if (!st.bkPut || st.bkPut.id !== id) rc = 5;
@@ -3583,8 +3645,12 @@ function makeMockDevice(opt = {}) {
               if (st.playing && P.buf.subarray(ARR.OFF, ARR.OFF + ARR.SIZE).some((v, k) => v !== st.settings[ARR.OFF + k])) { rc = 3; }
               else st.settings = P.buf.slice();
             }
-            else if (id === 0) { const o = js(); st.tracks = o.tracks; st.sel = o.sel; st.g = o.g; }
-            else if (id <= 5) st.slots[id - 2] = P.len ? js() : null;
+            else if (id === 0) { const o = js(); st.tracks = o.tracks; st.sel = o.sel; st.g = o.g; st.side.delete(12); }
+            else if (id <= 5) { st.slots[id - 2] = P.len ? js() : null; st.side.delete(id + 11); }
+            else if (BK.SIDE.includes(id)) {                /* v13: stopped only (editor.c side_ed_put, up_tail_restore) */
+              if (st.playing) rc = 3;
+              else st.side.set(id, P.buf.slice());
+            }
             else if (id === 11) {                           /* your theme (2.7; editor.c: stopped only; 0 bytes: none) */
               const th = P.len ? THEME.decode(P.buf) : null;
               if (P.len && (!th || !THEME.readable(th))) throw 0;
@@ -3681,6 +3747,39 @@ function makeMockDevice(opt = {}) {
       case CMD.SMP_INFO:
         b(st.smp.length); b(SMP.SLOT_SIZE / 1024);
         st.smp.forEach((u) => { b(u.zones); s(u.zones ? u.name : ""); b(u.zones ? Math.ceil(u.len / 1024) : 0); });
+        break;
+      /* v13: firmware editor_kmac.c */
+      case CMD.KMAC: case CMD.KMAC_POS: {
+        if (mockProto < 13 || a.length < 1 || a[0] > 3) return null;
+        const m = st.km[a[0]];
+        if (cmd === CMD.KMAC && a.length >= 5 && a[1] < 4 && a[2] < 2) {
+          const id = a[3] === KM.OFF || a[3] >= P_COUNT ? -1 : a[3];
+          m.t[a[1] * 2 + a[2]] = { id, amt: id < 0 ? 0 : Math.max(-64, Math.min(63, a[4] - 64)) };
+        }
+        if (cmd === CMD.KMAC_POS && a.length >= 3 && a[1] < 4) m.pos[a[1]] = Math.min(127, a[2]);
+        b(a[0]);
+        m.t.forEach((x) => { b(x.id < 0 ? KM.OFF : x.id); b(x.amt + 64); });
+        m.pos.forEach((x) => b(x));
+        break;
+      }
+      case CMD.FXA: {
+        if (mockProto < 13 || a.length < 2) return null;
+        const op = a[0], l = a[1];
+        let rc = op > 2 || l > 4 || (op === 2 && a.length !== 66) ? 1 : 0;
+        if (!rc && op) {
+          const cells = op === 2 ? Array.from(a.slice(2), (c) => (c < LIVE.NFX || c === KM.FLUSH ? c : KM.EMPTY)) : new Array(64).fill(KM.EMPTY);
+          if (l && st.playing) rc = 3;
+          else if (l && !st.slots[l - 1]) rc = 2;
+          else st.fxa[l] = { on: cells.some((c) => c !== KM.EMPTY), cells };
+        }
+        const L = st.fxa[l > 4 ? 0 : l];
+        b(op); b(l); b(rc); b(L.on ? 1 : 0);
+        L.cells.forEach((c) => b(L.on ? c : KM.EMPTY));
+        break;
+      }
+      case CMD.SPK:                                 /* v14: firmware editor_spk.c (a speaker nobody plays into) */
+        if (mockProto < 14) return null;
+        b(1); b(st.spkAlt ? 1 : 0); b(0); b(0); b(0); b(0); for (let k = 0; k < 4; k++) b(0); for (let k = 0; k < 8; k++) b(0);
         break;
       case CMD.LIVE: {                              /* v12: firmware editor_live.c */
         if (a.length < 1 || !v5 || mockProto < 12) return null;
@@ -4512,6 +4611,160 @@ function fm1Ports(access) {
   }
   return pairs.sort((a, b) => rank(a.input.name || "") - rank(b.input.name || ""));
 }
+/* ------------------------------------------------------------- song deck --- */
+/* v14 (fork): the LIVE page's song deck plays a song into the FM-1's USB audio output (firmware usb.c FELUCCA_UAC_OUT,
+   added after the effects). Pure: test_web.mjs runs them. Times in seconds of the song; beats on the song's grid
+   g = { bpm, off }: beat 0 at off, the first beat found */
+const DECK = { LO: 60, HI: 200, FOLD_LO: 70, FOLD_HI: 180, MAX_S: 180, LOOPS: [0.25, 0.5, 1, 2, 4, 8, 16, 32], CUES: 8,
+  LOWCUT: 300, TRIM: 0.005, RESEEK: 0.25, GAIN: 0.1, FOLLOW: 0, LEAD: 1, BPM_MIN: 40, BPM_MAX: 240 };
+
+/* the tempo: the onset curve's (chopNovelty) autocorrelation, scored as a comb (1, 2 and 4 beats) from DECK.LO to HI BPM,
+   a mild preference for ~120 (a song at 87 BPM also has a strong 174), then folded into FOLD_LO..FOLD_HI */
+function deckBpm(nov, rate) {
+  const fr = rate / CHOP.HOP, F = Math.min(nov.length, Math.round(DECK.MAX_S * fr));
+  let m = 0;
+  for (let f = 0; f < F; f++) m += nov[f];
+  m /= F || 1;
+  const x = new Float64Array(F);
+  for (let f = 0; f < F; f++) x[f] = nov[f] - m;
+  const maxL = Math.min(F - 1, Math.ceil(fr * 60 / DECK.LO * 4) + 2), ac = new Float64Array(maxL + 2);
+  for (let L = 1; L <= maxL; L++) {
+    let s = 0;
+    for (let f = L; f < F; f++) s += x[f] * x[f - L];
+    ac[L] = s / (F - L);
+  }
+  const at = (L) => { const i = Math.floor(L), u = L - i; return i + 1 > maxL ? 0 : ac[i] * (1 - u) + ac[i + 1] * u; };
+  const score = (bpm) => { const P = fr * 60 / bpm; return at(P) + 0.5 * at(2 * P) + 0.25 * at(4 * P); };
+  let best = 120, bv = -Infinity;
+  for (let b = DECK.LO; b <= DECK.HI; b += 0.05) {
+    const v = score(b) * Math.exp(-0.5 * Math.log2(b / 120) ** 2);
+    if (v > bv) { bv = v; best = b; }
+  }
+  while (best < DECK.FOLD_LO) best *= 2;
+  while (best > DECK.FOLD_HI) best /= 2;
+  return best;
+}
+/* the grid near a tempo: the BPM (within +-0.5 of bpm0, 0.01 steps) and the phase whose beats sit on the most onset over
+   the whole song (a comb that long is sharp: a hundred beats tell 128.00 from 128.05), or half a beat on if that one is
+   louder. off: the first beat, seconds */
+function deckGrid(nov, rate, bpm0) {
+  const H = CHOP.HOP, fr = rate / H, F = Math.min(nov.length, Math.round(DECK.MAX_S * fr));
+  const at = (p) => { const i = Math.floor(p), u = p - i; return i + 1 >= F ? 0 : nov[i] * (1 - u) + nov[i + 1] * u; };
+  const comb = (P, ph) => { let s = 0; for (let p = ph; p < F - 1; p += P) s += at(p); return s; };
+  let bb = bpm0, bph = 0, bv = -Infinity;
+  for (let b = bpm0 - 0.5; b <= bpm0 + 0.5 + 1e-9; b += 0.01) {
+    const P = fr * 60 / b;
+    for (let ph = 0; ph < P; ph += 1) { const v = comb(P, ph); if (v > bv) { bv = v; bb = b; bph = ph; } }
+  }
+  const P = fr * 60 / bb, L = nov.level;
+  for (let ph = bph - 1; ph <= bph + 1; ph += 0.1) { const v = comb(P, (ph + P) % P); if (v > bv) { bv = v; bph = (ph + P) % P; } }
+  if (L) {   /* the beat or the off-beat: sharp hats between the beats can out-score the kicks; the beats are the louder */
+    const pow = (ph) => { let x = 0; for (let p = ph; p < F - 1; p += P) x += 10 ** L[Math.round(p)]; return x; };
+    const alt = (bph + P / 2) % P;
+    if (pow(alt) > pow(bph)) bph = alt;
+  }
+  return { bpm: Math.round(bb * 100) / 100, off: ((bph + 0.5) * H / rate) % (60 / bb) };   /* (an onset lands in its frame: +half) */
+}
+const deckBeat = (g, t) => ((t - g.off) * g.bpm) / 60;
+const deckTime = (g, b) => g.off + (b * 60) / g.bpm;
+/* DJ loops: an auto loop of len beats from the beat (or the 1/2, 1/4 beat) the song is in; halve / double from its start */
+function deckAutoLoop(g, t, len) {
+  const q = Math.min(len, 1), b = Math.floor(deckBeat(g, t) / q + 1e-9) * q;
+  return { in: deckTime(g, b), out: deckTime(g, b + len), on: true };
+}
+const deckLoopScale = (l, k) => ({ in: l.in, out: l.in + Math.max(0.001, (l.out - l.in) * k), on: l.on });
+/* hot cues and seeks: the nearest beat with QUANTIZE; a jump waits for the next beat (and keeps the phase past it) */
+const deckSnap = (g, t, q) => (q ? deckTime(g, Math.round(deckBeat(g, t))) : t);
+const deckJumpAt = (g, t, q) => (q ? deckTime(g, Math.ceil(deckBeat(g, t) - 1e-6)) : t);
+/* the tempo modes: the song follows the FM-1's BPM, or the FM-1 is set to the song's (an integer: the rest by the rate) */
+function deckRate(mode, fmBpm, songBpm) {
+  if (mode === DECK.LEAD) {
+    const set = Math.max(DECK.BPM_MIN, Math.min(DECK.BPM_MAX, Math.round(songBpm)));
+    return { bpm: set, rate: set / songBpm };
+  }
+  return { bpm: fmBpm, rate: fmBpm / songBpm };
+}
+/* the beat sync: the deck's beat against the FM-1's clock (MIDI clock, both at the same moment): a small rate trim
+   (P on the phase error, +-TRIM), or a re-seek past RESEEK of a beat */
+function deckSync(deckB, clkB) {
+  let e = deckB - clkB;
+  e -= Math.round(e);
+  if (Math.abs(e) > DECK.RESEEK) return { e, seek: -e, trim: 1 };
+  return { e, seek: 0, trim: 1 - Math.max(-DECK.TRIM, Math.min(DECK.TRIM, e * DECK.GAIN)) };
+}
+/* a waveform overview: n columns of the peak (0..1) */
+function deckPeaks(x, n) {
+  const o = new Float32Array(n), k = x.length / n;
+  for (let c = 0; c < n; c++) {
+    let p = 0;
+    for (let i = Math.floor(c * k), e = Math.min(x.length, Math.floor((c + 1) * k)); i < e; i++) { const a = Math.abs(x[i]); if (a > p) p = a; }
+    o[c] = p;
+  }
+  return o;
+}
+/* the player's core (the AudioWorklet runs this class's source): WSOLA time stretch, the pitch kept. Frames of N, half
+   overlapped (Hann: the halves sum to 1); each frame is taken within +-D of where the rate puts it, where it best continues
+   the last one (normalized cross-correlation on L+R, coarse then fine). At rate 1 every frame continues exactly: the song
+   comes out as it is. Loops and jumps move the ideal position (the phase past the point kept); the next frame's search
+   splices them. Positions in frames of the song */
+class DeckWsola {
+  constructor(L, R, rate) {
+    this.L = L; this.R = R || L; this.len = L.length;
+    const N = (this.N = rate > 60000 ? 2048 : 1024), H = (this.H = N >> 1);
+    this.D = H >> 1;
+    this.win = new Float32Array(N);
+    for (let i = 0; i < N; i++) this.win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
+    this.aL = new Float32Array(N); this.aR = new Float32Array(N);
+    this.oL = new Float32Array(H); this.oR = new Float32Array(H);
+    this.k = H; this.at = 0; this.pos = 0; this.prev = -1; this.ratio = 1; this.loop = null; this.jump = null; this.ended = false;
+  }
+  seek(p) { this.pos = Math.max(0, p); this.prev = -1; this.jump = null; this.ended = false; }
+  mono(i) { return i >= 0 && i < this.len ? this.L[i] + this.R[i] : 0; }
+  best(t) {
+    if (this.prev < 0) return t;
+    const nat = this.prev + this.H;
+    if (t === nat) return t;
+    let bi = t, bv = -Infinity;
+    const scan = (lo, hi, step, sub) => {
+      for (let c = lo; c <= hi; c += step) {
+        let ab = 0, bb = 1e-9;
+        for (let i = 0; i < this.H; i += sub) { const a = this.mono(nat + i), b = this.mono(c + i); ab += a * b; bb += b * b; }
+        const v = ab / Math.sqrt(bb);
+        if (v > bv) { bv = v; bi = c; }
+      }
+    };
+    scan(t - this.D, t + this.D, 4, 4);
+    const c0 = bi;
+    scan(c0 - 3, c0 + 3, 1, 2);
+    return bi;
+  }
+  frame() {
+    const N = this.N, H = this.H, w = this.win;
+    if (this.jump && this.pos >= this.jump.at) { this.pos = this.jump.to + (this.pos - this.jump.at); this.jump = null; }
+    const lp = this.loop;
+    if (lp && lp.on && lp.out - lp.in >= 1 && this.pos >= lp.out) this.pos = lp.in + ((this.pos - lp.in) % (lp.out - lp.in));
+    const t = Math.round(this.pos), c = this.best(t);
+    this.aL.copyWithin(0, H); this.aR.copyWithin(0, H);
+    this.aL.fill(0, N - H); this.aR.fill(0, N - H);
+    for (let i = Math.max(0, -c), e = Math.min(N, this.len - c); i < e; i++) { this.aL[i] += w[i] * this.L[c + i]; this.aR[i] += w[i] * this.R[c + i]; }
+    this.oL.set(this.aL.subarray(0, H)); this.oR.set(this.aR.subarray(0, H));
+    this.k = 0; this.at = c; this.prev = c;
+    this.pos += H * this.ratio;
+    if (t >= this.len) this.ended = true;
+  }
+  process(outL, outR) {
+    for (let i = 0; i < outL.length; i++) {
+      if (this.k >= this.H) {
+        if (this.ended) { outL[i] = 0; if (outR) outR[i] = 0; continue; }
+        this.frame();
+      }
+      outL[i] = this.oL[this.k];
+      if (outR) outR[i] = this.oR[this.k];
+      this.k++;
+    }
+  }
+  get playPos() { return this.at + Math.min(this.k, this.H); }
+}
 /*PROTO-END*/
 
 /* ===================================================================== UI === */
@@ -4661,7 +4914,27 @@ const TEXT = {
     lvxStored: "シーンを保存：", lvxRename: "シーン名", lvxMorph: "モーフ", lvxAtOnce: "すぐ", lvxBar: "小節", lvxBars: "小節",
     lvxWithSounds: "＋音色", lvxWithTempo: "＋テンポ", lvxCross: "クロスフェーダー", lvxNoAB: "先にシーン A と B を保存してください（クロスフェーダー横の 2 つのリスト）。",
     lvxScenesHint: "シーンはミックス、センド、フィルタ、各音色のノブ、INSERT、アルペジオ、マスターを記憶します（＋音色：プリセットとキットも、＋テンポ：BPM も）。タップ：呼び出し（モーフの小節数で）。保存→シーン：今の音を記憶。ダブルクリック：名前。F1–F8 呼び出し、Shift+F1–F8 保存。",
+    lvxSub_deck: "このスマホ／パソコンの曲を FM-1 のテンポに合わせ、FM-1 の出力から鳴らします。",
+    lvxHelp_deck: "曲を読み込む：音声ファイル（MP3、WAV、AAC…）。テンポと拍を自動で見つけます。違っていたら ÷2 ×2、数値を直す、または拍の頭で「ここが拍」。\n音は FM-1 の USB オーディオ出力へ送られ、FM-1 のエフェクトの後に足されます（エフェクトもマスターも曲にはかかりません）。AUDIO CLK がオンならモノのチャンネルに入り、クリックはそのまま。\nテンポ：「FM-1 に合わせる」は曲を FM-1 の BPM で（音程はそのまま）、「曲に合わせる」は FM-1 の BPM を曲のテンポにします。\nFM-1 と一緒：FM-1 の再生／停止で曲も。同期：FM-1 の MIDI クロック（GLO > MIDI 3 > CLOCK OUT）で拍を合わせ続けます。ずれて聞こえたら遅延（ms）で調整。\nループ：1/4〜32 拍の自動ループ（もう一度で解除）、IN / OUT で自由に、÷2 ×2、リループ、解除。キュー：空のパッドで今の位置を記録、記録済みでそこへ（クオンタイズ時は次の拍で）。Shift＋クリック、右クリック、長押しで削除。\nローカット：約 300 Hz 以下を切ります（キックとベースは FM-1 に任せる）。キュー、ループ、テンポの直しは曲ごとにこのブラウザに残ります。",
+    dkTitle: "ソングデッキ", dkLoad: "曲を読み込む", dkNone: "曲なし", dkPlay: "再生", dkPause: "一時停止", dkStart: "頭へ",
+    dkFollow: "FM-1 と一緒", dkSync: "同期", dkTempo: "テンポ", dkModeFollow: "FM-1 に合わせる", dkModeLead: "曲に合わせる",
+    dkSongBpm: "曲の BPM", dkBeatHere: "ここが拍", dkBeatHereTip: "拍の頭で押す：拍の位置をここに合わせます", dkLowcut: "ローカット", dkQuant: "クオンタイズ",
+    dkLevel: "レベル", dkLatency: "遅延", dkLoopL: "ループ", dkLoop_in: "IN", dkLoop_out: "OUT", dkLoop_half: "÷2", dkLoop_double: "×2",
+    dkLoop_reloop: "リループ", dkLoop_exit: "解除", dkCues: "キュー", dkCueAt: "キュー", dkCueSet: "押してキューを記録", dkWave: "曲の全体（タップで移動）",
+    dkClockOn: "FM-1 の CLOCK OUT をオン", dkFindOut: "FM-1 の出力を探す", dkOutTo: "出力：", dkOutOwn: "出力：この機器の出力（FM-1 が見つかりません）",
+    dkOutNone: "出力：まだ（曲を読み込むと決まります）", dkOutAuto: "出力：この機器の出力（スマホは USB の FM-1 へ送ります）", dkNoSpk: "この FM-1 のファームウェアには USB オーディオ出力がありません",
+    dkSpkPlay: "FM-1 が受信中：{r} kHz、バッファ {ms} ms", dkSpkOpen: "FM-1 は開いていて、音を待っています", dkSpkIdle: "FM-1 には何も届いていません",
+    dkBeat: "拍", dkStretchWarn: "（大きく変えると音が荒れます）", dkSyncErr: "ずれ", dkNoAudio: "このブラウザは AudioWorklet に対応していません",
+    dkLoading: "読み込み・解析中：", dkLoaded: "曲を読み込みました：", dkLoadFail: "曲を読み込めません：",
     lvxPerform: "パフォーム", lvxTab_sound: "音色", lvxTab_arp: "アルペジオ・キー", lvxTab_fx: "インサート・バス", lvxTab_steps: "ステップ",
+    lvxTab_macros: "ノブマクロ", lvxTab_lane: "FX レーン",
+    lvxTabSub_macros: "トラックの 4 つのノブマクロ（FM-1 の EDIT > MACRO 1〜4）：各マクロに 2 つのターゲットと量。ノブはビジュアライザーの KNOB 1〜4 と同じ位置。",
+    lvxTabSub_lane: "REC 中に弾いたパンチイン FX の記録（16 分音符 × 4 小節）。ブラシを選んでセルをクリック。セクションのレーンは停止中にフラッシュへ保存されます。",
+    kmMacro: "マクロ", kmTarget: "ターゲット", kmAmount: "量", kmOff: "オフ", kmLoading: "読み込み中…",
+    kmRefused: "このトラックでは使えないターゲット：", fxaLane: "レーン", fxaLoop: "再生中のループ", fxaSection: "セクション",
+    fxaBrush: "ブラシ", fxaFlush: "FLUSH（エフェクトオフ）", fxaEmpty: "空（何もしない）", fxaClear: "レーンを消去",
+    fxaNone: "このレーンには何も記録されていません。REC 中に FX キーを押すと記録されます。", fxaOnlyFlush: "FLUSH のみ記録されています。",
+    fxaRc1: "FX レーン：不正な要求", fxaRc2: "セクションが空です：先に保存してください", fxaRc3: "先にソングを停止してください", fxaRc4: "FX レーン：フラッシュへの書き込みに失敗（error）",
     lvxEngine: "エンジン", lvxMacro: "マクロ", lvxEnv: "エンベロープ・グライド", lvxLfo: "LFO", lvxArp: "アルペジオ", lvxKey: "キー",
     lvxKeyAll: "全シンセトラック", lvxIns: "インサート", lvxTrkFilt: "トラックフィルタ", lvxDelay: "ディレイ", lvxReverb: "リバーブ", lvxChorus: "コーラス",
     lvxTexture: "テクスチャ", lvxClick: "メトロノーム", lvxPage: "ページ",
@@ -4998,7 +5271,27 @@ const TEXT = {
     lvxStored: "Scene stored: ", lvxRename: "Scene name", lvxMorph: "morph", lvxAtOnce: "at once", lvxBar: "bar", lvxBars: "bars",
     lvxWithSounds: "+ sounds", lvxWithTempo: "+ tempo", lvxCross: "crossfader", lvxNoAB: "Store scenes A and B first (the two lists beside the crossfader).",
     lvxScenesHint: "A scene keeps the mix, the sends, the filters, each sound's knobs, the INSERT, the arp and the master bus (+ sounds: the presets and kit too; + tempo: the BPM). Tap: recall (over the morph's bars). STORE then a scene: keep what plays now. Double-click: rename. F1–F8 recall, Shift+F1–F8 store.",
+    lvxSub_deck: "A song from this phone or computer, at the FM-1's tempo, out of the FM-1.",
+    lvxHelp_deck: "load song: an audio file (MP3, WAV, AAC…). The tempo and the beats are found by themselves; if they are off, ÷2 ×2, type the BPM, or press “beat here” on a beat.\nThe sound goes to the FM-1's USB audio output and is added after the FM-1's effects (no effect and no MASTER on the song). With AUDIO CLK on it is in the mono channel; the click stays a click.\ntempo: “to the FM-1” plays the song at the FM-1's BPM (the pitch kept); “to the song” sets the FM-1's BPM to the song's.\nwith the FM-1: the song starts and stops with the FM-1's PLAY. sync: keeps the beats together by the FM-1's MIDI clock (GLO > MIDI 3 > CLOCK OUT). If it sounds early or late, set the latency (ms).\nloop: auto loops of 1/4 to 32 beats (again: off), IN / OUT for your own, ÷2 ×2, reloop, exit. cues: an empty pad keeps where the song is, a set one jumps there (with quantize, at the next beat). Shift-click, right-click or a long press deletes it.\nlow cut: cuts below ~300 Hz (leave the kick and bass to the FM-1). Cues, loops and tempo fixes stay in this browser, per song.",
+    dkTitle: "song deck", dkLoad: "load song", dkNone: "no song", dkPlay: "play", dkPause: "pause", dkStart: "to start",
+    dkFollow: "with the FM-1", dkSync: "sync", dkTempo: "tempo", dkModeFollow: "to the FM-1", dkModeLead: "to the song",
+    dkSongBpm: "the song's BPM", dkBeatHere: "beat here", dkBeatHereTip: "press on a beat: the beats move to it", dkLowcut: "low cut", dkQuant: "quantize",
+    dkLevel: "level", dkLatency: "latency", dkLoopL: "loop", dkLoop_in: "IN", dkLoop_out: "OUT", dkLoop_half: "÷2", dkLoop_double: "×2",
+    dkLoop_reloop: "reloop", dkLoop_exit: "exit", dkCues: "cues", dkCueAt: "cue at", dkCueSet: "press to keep a cue here", dkWave: "the whole song (tap to go there)",
+    dkClockOn: "turn the FM-1's CLOCK OUT on", dkFindOut: "find the FM-1's output", dkOutTo: "out:", dkOutOwn: "out: this device's own output (no FM-1 found)",
+    dkOutNone: "out: not yet (chosen when a song loads)", dkOutAuto: "out: this device's output (a phone sends it to the FM-1 over USB)", dkNoSpk: "this FM-1 firmware has no USB audio output",
+    dkSpkPlay: "the FM-1 receives: {r} kHz, {ms} ms buffered", dkSpkOpen: "the FM-1 is open and waits for sound", dkSpkIdle: "nothing reaches the FM-1",
+    dkBeat: "beat", dkStretchWarn: "(a big change sounds rough)", dkSyncErr: "off by", dkNoAudio: "this browser has no AudioWorklet",
+    dkLoading: "loading and analysing: ", dkLoaded: "song loaded: ", dkLoadFail: "cannot load the song: ",
     lvxPerform: "perform", lvxTab_sound: "sound", lvxTab_arp: "arp & key", lvxTab_fx: "insert & bus", lvxTab_steps: "steps",
+    lvxTab_macros: "macros", lvxTab_lane: "fx lane",
+    lvxTabSub_macros: "The track's four knob macros (the FM-1's EDIT > MACRO 1–4): two targets each with an amount. The knob is where the macro is turned, as KNOB 1–4 on the visualiser.",
+    lvxTabSub_lane: "The punch-in effects REC kept (a sixteenth a cell, four bars). Pick a brush, click cells. A section's lane is saved to flash with it (stopped only).",
+    kmMacro: "macro", kmTarget: "target", kmAmount: "amount", kmOff: "off", kmLoading: "Reading…",
+    kmRefused: "Not a target this track takes:", fxaLane: "lane", fxaLoop: "the loop playing", fxaSection: "section",
+    fxaBrush: "brush", fxaFlush: "FLUSH (effects off)", fxaEmpty: "empty (leave alone)", fxaClear: "Clear lane",
+    fxaNone: "Nothing recorded in this lane. Hold an FX key while REC is on to record one.", fxaOnlyFlush: "Only FLUSH is recorded here.",
+    fxaRc1: "FX lane: bad request", fxaRc2: "That section is empty: store it first", fxaRc3: "Stop the song first", fxaRc4: "FX lane: flash write failed",
     lvxEngine: "engine", lvxMacro: "macros", lvxEnv: "envelope & glide", lvxLfo: "lfo", lvxArp: "arp", lvxKey: "key",
     lvxKeyAll: "every synth track", lvxIns: "insert", lvxTrkFilt: "track filter", lvxDelay: "delay", lvxReverb: "reverb", lvxChorus: "chorus",
     lvxTexture: "texture", lvxClick: "metronome", lvxPage: "page",
@@ -5967,7 +6260,10 @@ async function connect() {
         onPush: (f) => onPush(f),
         onGap: () => { rewatch = true; },
       });
-      pr.input.onmidimessage = (e) => l.receive(e.data);
+      pr.input.onmidimessage = (e) => {                /* (v14: the clock and START / STOP for the song deck's sync) */
+        if (e.data.length === 1 && e.data[0] >= 0xF8) { dkClock(e.data[0], e.timeStamp); return; }
+        l.receive(e.data);
+      };
       if (pr.input.open) await pr.input.open().catch(() => {});
       try {
         await l.request(req.info(), { timeout: 500, retries: 3, quiet: true });   /* (the first frame can be lost) */
@@ -10514,13 +10810,13 @@ function lvBuild() {
   U.perfBody = el("div", { class: "lvperfbody" });
   U.perf = el("div", { class: "card lvcard lvperf" },
     el("div", { class: "lvhead" }, el("h2", { text: t("lvxPerform") }), U.perfTrk, el("span", { class: "lvptabs", role: "tablist" }, ...U.perfTabs)), U.perfBody);
-  const scenes = lvxBuildScenes(), plBox = lvPlBuild();
+  const scenes = lvxBuildScenes(), plBox = lvPlBuild(), deck = dkBuild();
   /* every card: what it is in one line, its "?" for how to use it (LIVE pro: a page a newcomer can read) */
   [[transport, "transport"], [secs, "sections"], [scenes, "scenes"], [mixerBox, "mixer"], [playBox, "keys"], [U.perf, "perform"],
     [fxBox, "fx"], [master, "master"], [plBox, "playlist"]].forEach(([c, k]) => lvxDecorate(c, k));
   for (const c of [scenes, U.perf, plBox]) c.classList.add("lvadv");   /* (the "essentials" view hides them) */
   box.replaceChildren(U.needs, lvxBuildGuide(), transport, secs, scenes,
-    el("div", { class: "lvcols" }, el("div", { class: "lvmain" }, mixerBox, playBox, U.perf), el("div", { class: "lvside" }, fxBox, master, plBox)),
+    el("div", { class: "lvcols" }, el("div", { class: "lvmain" }, mixerBox, playBox, U.perf, deck), el("div", { class: "lvside" }, fxBox, master, plBox)),
     el("p", { class: "dim lvkeyshelp", text: t("lvShortcuts") }));
   lvBuildKeys();
   LV.built = dev;
@@ -10757,6 +11053,7 @@ function lvRenderState() {
   U.full.textContent = t(document.documentElement.classList.contains("lvfocus") ? "lvFullOff" : "lvFull");
   lvxRenderTools();
   if (LVS.tab === "steps") lvxRenderGrid();
+  if ((LVS.tab === "macros" || LVS.tab === "lane") && kmOk() && Date.now() - LVS.fxa.at > 1000) { LVS.fxa.at = Date.now(); op(kmPoll); }
   $("lv").classList.toggle("nopro", !lvPro());          /* (an FM-1 on a 2.7 test build without ops 6..12: those hide) */
   lvxRenderChain();
   if (U.vol) { U.vol.update(); U.volKnob.setAttribute("aria-pressed", String(!!(s && s.master < 0))); }
@@ -10800,7 +11097,9 @@ const LVS = {
   grid: { track: -1, page: 0, steps: [], fill: null, at: 0, loading: false },
   restored: false, saveT: 0,
 };
-const LVX_TABS = ["sound", "arp", "fx", "steps"];
+const LVX_TABS = ["sound", "arp", "fx", "steps", "macros", "lane"];   /* macros, lane: v13 firmware only */
+LVS.km = [];                                           /* (v13) each track's KNOB MACROS as read (parse[CMD.KMAC]) */
+LVS.fxa = { lane: 0, brush: 0, l: [], at: 0 };          /* (v13) the FX lanes as read (parse[CMD.FXA]), the lane shown, the brush */
 async function lvxRestore() {
   if (LVS.restored) return;
   LVS.restored = true;
@@ -10992,7 +11291,8 @@ function lvxBuildPerf() {
   const U = LV.ui;
   if (!U.perf) return;
   const i = LV.target, drum = lvDrum(i), o = LV.tr[i] || { p: [] }, pd = (id) => dev.pdesc[id], gd = (id) => dev.gdesc[id];
-  U.perfTabs.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === LVS.tab)));
+  if (!kmOk() && (LVS.tab === "macros" || LVS.tab === "lane")) LVS.tab = "sound";
+  U.perfTabs.forEach((b) => { b.setAttribute("aria-selected", String(b.dataset.tab === LVS.tab)); b.hidden = (b.dataset.tab === "macros" || b.dataset.tab === "lane") && !kmOk(); });
   U.perfTrk.textContent = drum ? "DRUMS" : `${t("lvTrack")} ${i + 1} · ${dev.info.engines[o.engine] || ""}`;
   U.perf.style.setProperty("--c", TCOL[i % 4]);
   const ctls = [];
@@ -11043,7 +11343,9 @@ function lvxBuildPerf() {
       row("lvxChorus", [10, 11].map((id) => lvxCtl(1, id, i, gd(id)))),
       row("lvxTexture", [37, 38, 39, 40, 41, 42, 43].map((id) => lvxCtl(1, id, i, gd(id)))),
       row("lvxClick", [lvxCtl(1, 2, i, gd(2))])];
-  } else { body = [lvxBuildGrid()]; ctls.push(...U.gridCtl); }
+  } else if (LVS.tab === "macros") { body = kmBuild(i, ctls); }
+  else if (LVS.tab === "lane") { body = fxaBuild(); }
+  else { body = [lvxBuildGrid()]; ctls.push(...U.gridCtl); }
   U.perfCtls = ctls;
   U.perfBody.replaceChildren(el("p", { class: "dim lvtabsub", text: t("lvxTabSub_" + LVS.tab) }), ...body.filter(Boolean));
   lvxTips(U.perfBody);
@@ -11058,6 +11360,124 @@ function lvxRenderPerf() {
   }
   for (const c of U.perfCtls) if (c.update) c.update();
   if (LVS.tab === "steps") lvxRenderGrid();
+}
+
+/* ---- (v13) KNOB MACROS: the track's 4 macros (EDIT > MACRO 1..4 on the FM-1), each 2 targets with an amount, and the
+   position each is turned to (the visualiser's KNOB 1..4). A target the track cannot take comes back off (seq.c kmac_ok) */
+const kmOk = () => !!dev && !!dev.info && dev.info.proto >= 13;
+const kmPct = (v) => (v > 0 ? "+" : "") + Math.round((v * 100) / 64) + "%";
+async function kmLoad(i) {
+  try { LVS.km[i] = parse[CMD.KMAC](await rq(req.kmac(i), { key: "km:" + i, quiet: true })); } catch (e) { return; }
+  if (LV.target === i && LVS.tab === "macros") lvxBuildPerf();
+}
+async function kmPoll() {                             /* (about once a second on these tabs: the FM-1's knobs, REC) */
+  if (Date.now() - (LVS.kmT || 0) < 1500) return;      /* (not while the page's own knob turns: its drag would end) */
+  if (LVS.tab === "macros") {
+    const i = LV.target, was = JSON.stringify(LVS.km[i]);
+    try { LVS.km[i] = parse[CMD.KMAC](await rq(req.kmac(i), { key: "km:" + i, quiet: true })); } catch (e) { return; }
+    if (JSON.stringify(LVS.km[i]) !== was && LV.target === i && LVS.tab === "macros") lvxBuildPerf();
+  } else if (LVS.tab === "lane") {
+    const l = LVS.fxa.lane, was = JSON.stringify(LVS.fxa.l[l]);
+    try { LVS.fxa.l[l] = parse[CMD.FXA](await rq(req.fxa(0, l), { key: "fxa:" + l, quiet: true })); } catch (e) { return; }
+    if (JSON.stringify(LVS.fxa.l[l]) !== was && LVS.tab === "lane") lvxBuildPerf();
+  }
+}
+function kmLabel(i, id) {
+  const o = LV.tr[i] || {}, ed = LVS.edesc[o.engine], pe0 = dev.info.pe0;
+  if (id >= pe0 && id < pe0 + LVX.NE) { const d = ed && ed[id - pe0]; return d && d.label && d.label !== "--" ? d.label : `E${id - pe0 + 1}`; }
+  return (dev.pdesc[id] || {}).label || `#${id}`;
+}
+async function kmSet(i, k, s, id, amt) {
+  const m = LVS.km[i];
+  LVS.kmT = Date.now();
+  m.macros[k].t[s] = { id, amt: id < 0 ? 0 : amt };
+  try {
+    const r = parse[CMD.KMAC](await rq(req.kmacSet(i, k, s, id, amt), { key: `kms:${i}:${k}:${s}`, front: true }));
+    if (dev.link.hasQueued(`kms:${i}:${k}:${s}`)) return;
+    const refused = r.macros[k].t[s].id !== id;
+    LVS.km[i] = r;
+    if (refused) { sayK("kmRefused", " " + kmLabel(i, id)); lvxBuildPerf(); }
+  } catch (e) { report(e); }
+}
+async function kmPos(i, k, v) {
+  LVS.km[i].macros[k].pos = v;
+  LVS.kmT = Date.now();
+  try {
+    const r = parse[CMD.KMAC_POS](await rq(req.kmacPos(i, k, v), { key: `kmp:${i}:${k}`, front: true }));
+    if (!dev.link.hasQueued(`kmp:${i}:${k}`)) LVS.km[i] = r;
+  } catch (e) { report(e); }
+}
+function kmBuild(i, ctls) {
+  const m = LVS.km[i];
+  if (!m) { op(() => kmLoad(i)); return [el("p", { class: "dim lvhint", text: t("kmLoading") })]; }
+  const o = LV.tr[i] || {};
+  if (!lvDrum(i) && !LVS.edesc[o.engine] && dev.sel === i) op(() => lvxEdesc(i));
+  const ids = [];
+  for (let id = 0; id < dev.info.pcount; id++) {
+    const d = dev.pdesc[id];
+    if (d && d.max > d.min && d.label && d.label !== "--") ids.push(id);
+  }
+  return m.macros.map((mac, k) => {
+    const pos = lvKnob(`${t("kmMacro")} ${k + 1}`, { min: 0, max: 127, def: 0, mid: `km:${k}`,
+      get: () => (LVS.km[i] ? LVS.km[i].macros[k].pos : 0), set: (v) => kmPos(i, k, v),
+      fmt: (v) => Math.round((v * 100) / 127) + "%" });
+    ctls.push(pos);
+    const tg = mac.t.map((x, s) => {
+      const sel = el("select", { "aria-label": `${t("kmMacro")} ${k + 1} ${t("kmTarget")} ${s + 1}` },
+        el("option", { value: "-1", text: t("kmOff") }), ...ids.map((id) => el("option", { value: String(id), text: kmLabel(i, id) })));
+      sel.value = String(x.id);
+      sel.addEventListener("change", () => { const id = +sel.value; kmSet(i, k, s, id, id < 0 ? 0 : LVS.km[i].macros[k].t[s].amt || 32); lvxBuildPerf(); });
+      const amt = x.id < 0 ? null : lvKnob(t("kmAmount"), { min: -64, max: 63, def: 0, bip: true, mid: `kma:${k}:${s}`,
+        get: () => (LVS.km[i] ? LVS.km[i].macros[k].t[s].amt : 0), set: (v) => kmSet(i, k, s, LVS.km[i].macros[k].t[s].id, v), fmt: kmPct });
+      if (amt) ctls.push(amt);
+      return el("span", { class: "kmtgt" }, el("label", { class: "lvxsel" }, el("span", { class: "dim", text: `${t("kmTarget")} ${s + 1}` }), sel), amt || "");
+    });
+    return el("div", { class: "lvxgrp" }, el("span", { class: "dim", text: `${t("kmMacro")} ${k + 1}` }), el("div", { class: "lvknobs" }, pos, ...tg));
+  });
+}
+
+/* ---- (v13) the punch-in FX lanes: what REC kept of the effects you played (a sixteenth a cell, four bars), the loop's
+   and each section's. Pick a brush (an effect, FLUSH: effects off there, or EMPTY), click cells; a section's lane is
+   written to the FM-1's flash with it (stopped only) */
+const fxaColor = (c) => (c < LIVE.NFX ? `hsl(${Math.round((c * 360) / LIVE.NFX)} 65% 52%)` : c === KM.FLUSH ? "var(--fg)" : "");
+async function fxaLoad(l) {
+  try { LVS.fxa.l[l] = parse[CMD.FXA](await rq(req.fxa(0, l), { key: "fxa:" + l, quiet: true })); } catch (e) { return; }
+  if (LVS.tab === "lane" && LVS.fxa.lane === l) lvxBuildPerf();
+}
+async function fxaSend(l, op2, cells) {
+  try {
+    const r = parse[CMD.FXA](await rq(req.fxa(op2, l, cells), { key: "fxaw:" + l, front: true, retries: 0, timeout: 5000 }));
+    if (r.rc) sayK(["fxaRc1", "fxaRc1", "fxaRc2", "fxaRc3", "fxaRc4"][r.rc] || "fxaRc1");
+    LVS.fxa.l[l] = r;
+  } catch (e) { report(e); }
+  if (LVS.tab === "lane") lvxBuildPerf();
+}
+function fxaBuild() {
+  const F2 = LVS.fxa, l = F2.lane, L = F2.l[l];
+  const lanes = el("select", { "aria-label": t("fxaLane") }, el("option", { value: "0", text: t("fxaLoop") }),
+    ...["A", "B", "C", "D"].map((n, k) => el("option", { value: String(k + 1), text: `${t("fxaSection")} ${n}` })));
+  lanes.value = String(l);
+  lanes.addEventListener("change", () => { F2.lane = +lanes.value; lvxBuildPerf(); });
+  const brush = el("select", { "aria-label": t("fxaBrush") }, ...LIVE.FX_NAMES.map((n, k) => el("option", { value: String(k), text: n })),
+    el("option", { value: String(KM.FLUSH), text: t("fxaFlush") }), el("option", { value: String(KM.EMPTY), text: t("fxaEmpty") }));
+  brush.value = String(F2.brush);
+  brush.addEventListener("change", () => { F2.brush = +brush.value; });
+  const clear = el("button", { type: "button", text: t("fxaClear"), onclick: () => fxaSend(l, 1) });
+  const head = el("div", { class: "lvknobs" }, el("label", { class: "lvxsel" }, el("span", { class: "dim", text: t("fxaLane") }), lanes),
+    el("label", { class: "lvxsel" }, el("span", { class: "dim", text: t("fxaBrush") }), brush), clear);
+  if (!L) { op(() => fxaLoad(l)); return [head, el("p", { class: "dim lvhint", text: t("kmLoading") })]; }
+  const cells = L.on ? L.cells.slice() : new Array(KM.CELLS).fill(KM.EMPTY);
+  const grid = el("div", { class: "fxagrid", role: "grid", "aria-label": t("fxaLane") }, ...cells.map((c, k) => {
+    const name = c < LIVE.NFX ? LIVE.FX_NAMES[c] : c === KM.FLUSH ? t("fxaFlush") : t("fxaEmpty");
+    const b = el("button", { type: "button", class: "fxacell" + (k % 16 === 0 ? " bar" : k % 4 === 0 ? " beat" : "") + (c === KM.FLUSH ? " flush" : ""),
+      title: `${Math.floor(k / 16) + 1}.${Math.floor((k % 16) / 4) + 1}.${(k % 4) + 1} · ${name}`, "aria-label": `${k + 1}: ${name}`,
+      onclick: () => { const nc = cells.slice(); nc[k] = nc[k] === F2.brush ? KM.EMPTY : F2.brush; fxaSend(l, 2, nc); } });
+    if (c < LIVE.NFX) b.style.background = fxaColor(c);
+    return b;
+  }));
+  const used = [...new Set(cells.filter((c) => c < LIVE.NFX))];
+  const legend = el("div", { class: "fxalegend dim" }, ...used.map((c) => el("span", {}, el("i", { style: `background:${fxaColor(c)}` }), LIVE.FX_NAMES[c])));
+  return [head, grid, used.length ? legend : el("p", { class: "dim lvhint", text: t(L.on ? "fxaOnlyFlush" : "fxaNone") })];
 }
 
 /* ---- the steps of the track the keys play: 16 a page (a drum lane a row), a tap toggles, a right-click its fill */
@@ -11348,6 +11768,427 @@ function lvxBuildTools() {
   return el("div", { class: "lvgrp lvtools" }, U.view, U.clock, U.recSet, U.learn, U.lock);
 }
 /* ---- a page a newcomer can read: each card's line and "?", the tips on every control, the first steps, the view */
+/* ---- the song deck (v14): a song from this phone or computer, its tempo found and matched to the FM-1's, played into
+   the FM-1's USB audio output (added after its effects; with AUDIO CLK on, in the mono channel). The player is an
+   AudioWorklet running DeckWsola (time stretch, the pitch kept); low cut, DJ loops and hot cues around it */
+const DK = { ctx: null, node: null, mix: null, dry: null, wet: null, song: null, playing: false, pos: 0, posT: 0, ratio: 1, trim: 1,
+  loop: null, loopIn: null, cues: new Array(DECK.CUES).fill(null), q: true, lowcut: false, mode: DECK.FOLLOW, level: -6, lat: 0,
+  sync: true, follow: true, sink: "", ready: null, spk: null, spkAt: 0, lead: 0, syncAt: 0, timer: 0, ui: {},
+  clk: { run: false, n: -1, t: 0, per: 0, seen: 0 } };
+const DK_KEY = "sloop-deck";
+const dkOk = () => !!dev && !!dev.info && dev.info.proto >= 14;
+function dkPrefs(save) {
+  const keys = ["q", "lowcut", "mode", "level", "lat", "sync", "follow"];
+  try {
+    if (save) localStorage.setItem(DK_KEY, JSON.stringify(Object.fromEntries(keys.map((k) => [k, DK[k]]))));
+    else { const o = JSON.parse(localStorage.getItem(DK_KEY) || "{}"); for (const k of keys) if (k in o) DK[k] = o[k]; }
+  } catch (e) { /* private mode: defaults */ }
+}
+/* each song's own: the grid as corrected, the cues and the loop (by its name and length) */
+function dkSongSave() {
+  const s = DK.song;
+  if (!s) return;
+  try { localStorage.setItem(`${DK_KEY}:${s.key}`, JSON.stringify({ g: s.g, cues: DK.cues, loop: DK.loop })); } catch (e) { /* full */ }
+}
+function dkSongLoad(s) {
+  try { return JSON.parse(localStorage.getItem(`${DK_KEY}:${s.key}`) || "null"); } catch (e) { return null; }
+}
+async function dkCtx() {
+  if (DK.ready) return DK.ready;
+  DK.ready = (async () => {
+    if (DK.ctx) return DK.ctx;
+    if (!window.AudioContext || !window.AudioWorkletNode) throw new Error(t("dkNoAudio"));
+    const ctx = new AudioContext({ latencyHint: "interactive", sampleRate: 44100 });
+    const code = `${DeckWsola.toString()}
+class P extends AudioWorkletProcessor {
+  constructor() {
+    super(); this.w = null; this.play = false; this.n = 0;
+    this.port.onmessage = (e) => {
+      const m = e.data;
+      if (m.load) { this.w = new DeckWsola(m.load.L, m.load.R, sampleRate); this.play = false; return; }
+      const w = this.w;
+      if (!w) return;
+      if ("seek" in m) w.seek(m.seek);
+      if ("ratio" in m) w.ratio = m.ratio;
+      if ("loop" in m) w.loop = m.loop;
+      if ("jump" in m) w.jump = m.jump;
+      if ("play" in m) { this.play = m.play; this.port.postMessage({ pos: w.playPos, t: currentTime, ended: w.ended }); }
+    };
+  }
+  process(i, o) {
+    const w = this.w;
+    if (!w || !this.play) return true;
+    w.process(o[0][0], o[0][1]);
+    if ((++this.n & 7) === 0 || w.ended) this.port.postMessage({ pos: w.playPos, t: currentTime, ended: w.ended });
+    if (w.ended) this.play = false;
+    return true;
+  }
+}
+registerProcessor("sloop-deck", P);`;
+    const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    const node = new AudioWorkletNode(ctx, "sloop-deck", { numberOfInputs: 0, outputChannelCount: [2] });
+    const hp = ctx.createBiquadFilter(), dry = ctx.createGain(), wet = ctx.createGain(), mix = ctx.createGain();
+    hp.type = "highpass"; hp.frequency.value = DECK.LOWCUT; hp.Q.value = Math.SQRT1_2;
+    dry.gain.value = DK.lowcut ? 0 : 1; wet.gain.value = DK.lowcut ? 1 : 0; mix.gain.value = 10 ** (DK.level / 20);
+    node.connect(dry).connect(mix);
+    node.connect(hp).connect(wet).connect(mix);
+    mix.connect(ctx.destination);
+    node.port.onmessage = (e) => {
+      const m = e.data, s = DK.song;
+      if (!s) return;
+      DK.pos = m.pos / s.rate; DK.posT = m.t;
+      if (m.ended && DK.playing) { DK.playing = false; DK.pos = 0; dkSeek(0); dkRender(); }
+    };
+    Object.assign(DK, { ctx, node, dry, wet, mix });
+    await dkSink();
+    return ctx;
+  })().catch((e) => { DK.ready = null; throw e; });
+  return DK.ready;
+}
+/* the FM-1's audio output, by its name (as the set recorder finds its input). Names need a permission: asked once (the
+   microphone prompt, stopped at once). None found: this device's own output (a phone sends it to the USB audio device) */
+async function dkSink() {
+  const ctx = DK.ctx;
+  DK.sink = "";
+  if (!ctx || !ctx.setSinkId || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) { dkRender(); return; }
+  try {
+    const outs = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audiooutput");
+    let o = await outs();
+    if (o.length && !o.some((d) => d.label)) {
+      try { const st = await navigator.mediaDevices.getUserMedia({ audio: true }); st.getTracks().forEach((x) => x.stop()); } catch (e) { /* denied */ }
+      o = await outs();
+    }
+    const fm = o.find((d) => /fm-?1|m-?vave|sloop|felucca/i.test(d.label));
+    if (fm) { await ctx.setSinkId(fm.deviceId); DK.sink = fm.label; }
+  } catch (e) { DK.sink = ""; }
+  dkRender();
+}
+async function dkLoad(file) {
+  if (!file) return;
+  try {
+    const ctx = await dkCtx();
+    sayK("dkLoading", file.name);
+    await sleep(30);                                    /* (the message shows before the work) */
+    const buf = await ctx.decodeAudioData(await file.arrayBuffer());
+    const L = buf.getChannelData(0).slice(), R = (buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)).slice();
+    const mono = new Float32Array(L.length);
+    for (let i = 0; i < L.length; i++) mono[i] = (L[i] + R[i]) * 0.5;
+    const nov = chopNovelty(mono), g = deckGrid(nov, buf.sampleRate, deckBpm(nov, buf.sampleRate));
+    const s = { name: file.name, rate: buf.sampleRate, len: L.length, dur: buf.duration, g, found: { ...g }, peaks: deckPeaks(mono, 1200), key: `${file.name}:${L.length}` };
+    const saved = dkSongLoad(s);
+    if (saved && saved.g && saved.g.bpm > 0) s.g = saved.g;
+    DK.node.port.postMessage({ load: { L, R } }, [L.buffer, R.buffer]);
+    DK.song = s; DK.playing = false; DK.pos = 0; DK.posT = ctx.currentTime; DK.trim = 1; DK.lead = 0; DK.loopIn = null;
+    DK.cues = saved && Array.isArray(saved.cues) ? saved.cues.slice(0, DECK.CUES).concat(new Array(DECK.CUES).fill(null)).slice(0, DECK.CUES) : new Array(DECK.CUES).fill(null);
+    DK.loop = saved && saved.loop ? { ...saved.loop, on: false } : null;
+    dkSendLoop();
+    DK.ratio = 0;                                       /* (the next tick sends the rate) */
+    if (!DK.timer) DK.timer = setInterval(dkTick, 50);
+    dkTick();
+    sayK("dkLoaded", `${file.name} · ${s.g.bpm} BPM`);
+  } catch (e) { sayK("dkLoadFail", e.message || ""); }
+  dkRender();
+}
+/* the song's position now (seconds), from the player's last report */
+const dkNow = () => (DK.playing && DK.ctx ? DK.pos + (DK.ctx.currentTime - DK.posT) * DK.ratio : DK.pos);
+function dkSeek(tm) {
+  const s = DK.song;
+  if (!s) return;
+  DK.pos = Math.max(0, Math.min(s.dur, tm)); DK.posT = DK.ctx.currentTime;
+  DK.node.port.postMessage({ seek: DK.pos * s.rate });
+}
+function dkPlay(on, align = true) {
+  const s = DK.song;
+  if (!s || !DK.ctx) return;
+  if (on && DK.ctx.state !== "running") DK.ctx.resume().catch(() => {});
+  if (on && align && DK.sync && DK.clk.run && DK.clk.n >= 0 && dkClockFresh()) dkAlign();   /* the FM-1 plays: start in its phase */
+  DK.playing = on;
+  DK.posT = DK.ctx.currentTime;
+  DK.node.port.postMessage({ play: on });
+  dkRender();
+}
+const dkSendLoop = () => {
+  const s = DK.song, l = DK.loop;
+  if (DK.node && s) DK.node.port.postMessage({ loop: l ? { in: l.in * s.rate, out: l.out * s.rate, on: !!l.on } : null });
+};
+/* the FM-1's tempo: what LIVE reads (the knob's value as the device has it); no FM-1: the song's own */
+function dkFmBpm() {
+  if (!dev || !dev.dump) return null;
+  const v = LV.s && LV.s.bpm ? LV.s.bpm : lvGv(LVG().bpm);
+  return v > 0 ? v : null;
+}
+const dkRates = () => {
+  const s = DK.song, fm = dkFmBpm();
+  if (!s) return { bpm: 0, rate: 1 };
+  if (fm == null && DK.mode === DECK.FOLLOW) return { bpm: s.g.bpm, rate: 1 };
+  return deckRate(DK.mode, fm ?? s.g.bpm, s.g.bpm);
+};
+function dkTick() {
+  const s = DK.song;
+  if (!s || !DK.node) return;
+  const r = dkRates();
+  if (DK.mode === DECK.LEAD && dev && dev.dump && DK.lead !== r.bpm && dkFmBpm() !== r.bpm) {   /* the FM-1 to the song's tempo, once */
+    DK.lead = r.bpm;
+    lvGlobal(LVG().bpm, r.bpm);
+  }
+  const ratio = r.rate * DK.trim;
+  if (Math.abs(ratio - DK.ratio) > 1e-7) {
+    DK.pos = dkNow(); DK.posT = DK.ctx.currentTime;
+    DK.ratio = ratio;
+    DK.node.port.postMessage({ ratio });
+  }
+  dkFollowTransport();
+  dkSyncStep();
+  if (dkOk() && Date.now() - DK.spkAt > 1000 && tab === "live") {
+    DK.spkAt = Date.now();
+    rq(req.spk(), { key: "spk", quiet: true, retries: 0 }).then((a) => { DK.spk = parse[CMD.SPK](a); }).catch(() => {});
+  }
+  dkRenderPos();
+}
+
+/* ---- the beat sync: the FM-1's MIDI clock (GLO > MIDI 3 > CLOCK OUT: 24 pulses a beat, START with the downbeat's
+   pulse). The deck is compared with it as the FM-1 plays both: the song reaches its output after this device's output
+   latency and the FM-1's buffer (~12 ms), its own beat ~6 ms after its pulse (a render ahead of the output); + the trim */
+function dkClock(b, ts) {
+  const c = DK.clk;
+  if (b === 0xFA) { c.run = true; c.n = -1; c.t = 0; dkOnStart(); return; }
+  if (b === 0xFC) { c.run = false; dkOnStop(); return; }
+  if (b !== 0xF8) return;
+  if (c.t) { const d = ts - c.t; if (d > 0 && d < 250) c.per = c.per ? c.per + (d - c.per) * 0.1 : d; }
+  c.n++; c.t = ts; c.seen = performance.now();
+}
+const dkClockFresh = () => performance.now() - DK.clk.seen < 300 && DK.clk.per > 0;
+const dkLatency = () => (DK.ctx ? (DK.ctx.outputLatency || DK.ctx.baseLatency || 0) : 0) + 0.012 + DK.lat / 1000;
+/* both beats at one moment (performance.now): the deck's as the FM-1 outputs it, the clock's as the FM-1 outputs it */
+function dkBeats() {
+  const s = DK.song, c = DK.clk, ts = DK.ctx.getOutputTimestamp ? DK.ctx.getOutputTimestamp() : null;
+  const now = performance.now();
+  const ctxNow = ts && ts.performanceTime ? ts.contextTime + (now - ts.performanceTime) / 1000 : DK.ctx.currentTime;
+  const songT = DK.pos + (ctxNow - dkLatency() - DK.posT) * DK.ratio;
+  const clkB = (c.n + (now - 6 - c.t) / c.per) / 24;
+  return { deck: deckBeat(s.g, songT), clk: clkB, songNow: DK.pos + (ctxNow - DK.posT) * DK.ratio };
+}
+/* playing in sync: once a beat, the rate trimmed to close the phase error, or a re-seek past a quarter beat. Not inside a
+   loop shorter than a beat or of a fraction of beats (the song's beat repeats there, not the FM-1's) */
+function dkSyncStep() {
+  const s = DK.song, l = DK.loop;
+  if (!DK.sync || !DK.playing || !DK.clk.run || DK.clk.n < 0 || !dkClockFresh()) { if (DK.trim !== 1) DK.trim = 1; return; }
+  if (l && l.on) { const n = (l.out - l.in) * s.g.bpm / 60; if (n < 0.99 || Math.abs(n - Math.round(n)) > 0.01) { DK.trim = 1; return; } }
+  if (performance.now() - DK.syncAt < 60000 / (dkFmBpm() || s.g.bpm)) return;
+  DK.syncAt = performance.now();
+  const b = dkBeats(), r = deckSync(b.deck, b.clk);
+  DK.err = r.e;
+  if (r.seek) dkSeek(b.songNow + (r.seek * 60) / s.g.bpm);
+  DK.trim = r.trim;
+}
+/* put the deck in the FM-1's phase (starting while the FM-1 plays): the nearest position whose beat matches */
+function dkAlign() {
+  const s = DK.song;
+  const b = dkBeats(), e0 = b.deck - b.clk, e = e0 - Math.round(e0);
+  dkSeek(b.songNow - (e * 60) / s.g.bpm);
+}
+/* START / STOP of the FM-1 (FOLLOW FM-1: the deck starts and stops with it), by its clock or, without one, LIVE's state */
+function dkOnStart() {
+  const s = DK.song;
+  if (!s || !DK.follow || DK.playing) return;
+  dkSeek(deckSnap(s.g, DK.pos, DK.q) + (dkLatency() - 0.006) * dkRates().rate);   /* (its sound reaches the output later) */
+  dkPlay(true, false);
+}
+function dkOnStop() { if (DK.follow && DK.playing) dkPlay(false); }
+function dkFollowTransport() {
+  const p = !!(LV.s && LV.s.playing);
+  if (DK.wasPlaying !== undefined && p !== DK.wasPlaying && !dkClockFresh()) (p ? dkOnStart : dkOnStop)();
+  DK.wasPlaying = p;
+}
+
+/* ---- hot cues and loops (DJ style). A pad: empty, sets a cue where the song is (on the beat with QUANTIZE); set, jumps
+   there (at the next beat with QUANTIZE, the phase kept); Shift-click, right-click or a long press deletes it */
+function dkCue(k, del) {
+  const s = DK.song;
+  if (!s) return;
+  if (del) DK.cues[k] = null;
+  else if (DK.cues[k] == null) DK.cues[k] = deckSnap(s.g, dkNow(), DK.q);
+  else dkJump(DK.cues[k]);
+  dkSongSave();
+  dkRender();
+}
+function dkJump(to) {
+  const s = DK.song;
+  if (!DK.playing || !DK.q) { dkSeek(to); return; }
+  const at = deckJumpAt(s.g, dkNow(), true);
+  DK.node.port.postMessage({ jump: { at: at * s.rate, to: to * s.rate } });
+}
+function dkAutoLoop(len) {
+  const s = DK.song;
+  if (!s) return;
+  const l = DK.loop, n = l ? (l.out - l.in) * s.g.bpm / 60 : 0;
+  DK.loop = l && l.on && Math.abs(n - len) < 1e-6 ? { ...l, on: false } : deckAutoLoop(s.g, dkNow(), len);
+  dkSendLoop(); dkSongSave(); dkRender();
+}
+function dkLoopOp(op) {
+  const s = DK.song;
+  if (!s) return;
+  const now = dkNow();
+  if (op === "in") DK.loopIn = deckSnap(s.g, now, DK.q);
+  else if (op === "out" && DK.loopIn != null) { const out = deckSnap(s.g, now, DK.q); if (out > DK.loopIn + 0.01) DK.loop = { in: DK.loopIn, out, on: true }; }
+  else if (op === "half" && DK.loop) DK.loop = deckLoopScale(DK.loop, 0.5);
+  else if (op === "double" && DK.loop) DK.loop = deckLoopScale(DK.loop, 2);
+  else if (op === "reloop" && DK.loop) { DK.loop = { ...DK.loop, on: true }; dkJump(DK.loop.in); }
+  else if (op === "exit" && DK.loop) DK.loop = { ...DK.loop, on: false };
+  dkSendLoop(); dkSongSave(); dkRender();
+}
+function dkLowcut(on) {
+  DK.lowcut = on; dkPrefs(true);
+  if (DK.ctx) { const t0 = DK.ctx.currentTime; DK.dry.gain.setTargetAtTime(on ? 0 : 1, t0, 0.01); DK.wet.gain.setTargetAtTime(on ? 1 : 0, t0, 0.01); }
+  dkRender();
+}
+function dkLevel(db) {
+  DK.level = db; dkPrefs(true);
+  if (DK.ctx) DK.mix.gain.setTargetAtTime(10 ** (db / 20), DK.ctx.currentTime, 0.02);
+}
+function dkBpm(v) {
+  const s = DK.song;
+  if (!s || !(v >= 30 && v <= 300)) return;
+  s.g = { bpm: Math.round(v * 100) / 100, off: s.g.off % (60 / v) };
+  DK.lead = 0;
+  dkSongSave(); dkRender();
+}
+/* the beat you hear now is a beat (the grid moved under it; the downbeat for loops and cues) */
+function dkBeatHere() {
+  const s = DK.song;
+  if (!s) return;
+  const p = 60 / s.g.bpm, heard = dkNow() - (DK.playing ? dkLatency() * DK.ratio : 0);
+  s.g = { bpm: s.g.bpm, off: ((heard % p) + p) % p };
+  dkSongSave(); dkRender();
+}
+const dkClockOut = () => (dev ? dev.gdesc.findIndex((d) => d && d.label === "CLOCK" && d.names && d.names[1] === "OUT") : -1);
+
+/* ---- the card */
+function dkBuild() {
+  dkPrefs(false);
+  const U = DK.ui = {};
+  const tg = (key, on, fn) => el("button", { type: "button", class: "tog", "aria-pressed": String(!!on), text: t(key), onclick: fn });
+  U.file = el("input", { type: "file", accept: "audio/*", hidden: true, onchange: (e) => { dkLoad(e.target.files[0]); e.target.value = ""; } });
+  U.load = el("button", { type: "button", class: "pri", ic: "symbol_audio", text: t("dkLoad"), onclick: () => U.file.click() });
+  U.name = el("span", { class: "dkname" });
+  U.play = el("button", { type: "button", class: "lvbig lvplay", onclick: () => dkPlay(!DK.playing) });
+  U.back = el("button", { type: "button", text: t("dkStart"), onclick: () => dkSeek(DK.loop && DK.loop.on ? DK.loop.in : 0) });
+  U.follow = tg("dkFollow", DK.follow, () => { DK.follow = !DK.follow; dkPrefs(true); dkRender(); });
+  U.sync = tg("dkSync", DK.sync, () => { DK.sync = !DK.sync; DK.trim = 1; dkPrefs(true); dkRender(); });
+  U.modeF = el("button", { type: "button", text: t("dkModeFollow"), onclick: () => { DK.mode = DECK.FOLLOW; dkPrefs(true); dkRender(); } });
+  U.modeL = el("button", { type: "button", text: t("dkModeLead"), onclick: () => { DK.mode = DECK.LEAD; DK.lead = 0; dkPrefs(true); dkRender(); } });
+  U.bpm = el("input", { type: "number", class: "dkbpm", min: 30, max: 300, step: 0.01, "aria-label": t("dkSongBpm"), onchange: (e) => dkBpm(+e.target.value) });
+  U.half = el("button", { type: "button", text: "÷2", onclick: () => DK.song && dkBpm(DK.song.g.bpm / 2) });
+  U.dbl = el("button", { type: "button", text: "×2", onclick: () => DK.song && dkBpm(DK.song.g.bpm * 2) });
+  U.beat = el("button", { type: "button", text: t("dkBeatHere"), title: t("dkBeatHereTip"), onclick: dkBeatHere });
+  U.rate = el("span", { class: "dkrate dim" });
+  U.lowcut = tg("dkLowcut", DK.lowcut, () => dkLowcut(!DK.lowcut));
+  U.q = tg("dkQuant", DK.q, () => { DK.q = !DK.q; dkPrefs(true); dkRender(); });
+  U.level = el("input", { type: "range", min: -30, max: 0, step: 1, value: DK.level, "aria-label": t("dkLevel"),
+    oninput: (e) => { dkLevel(+e.target.value); U.levelV.textContent = `${DK.level} dB`; } });
+  U.levelV = el("span", { class: "dim", text: `${DK.level} dB` });
+  U.lat = el("input", { type: "number", class: "dklat", min: -200, max: 200, step: 1, value: DK.lat, "aria-label": t("dkLatency"),
+    onchange: (e) => { DK.lat = Math.max(-200, Math.min(200, +e.target.value || 0)); dkPrefs(true); } });
+  U.loops = DECK.LOOPS.map((n) => el("button", { type: "button", class: "dkloop", text: n < 1 ? `1/${1 / n}` : String(n), onclick: () => dkAutoLoop(n) }));
+  U.lops = ["in", "out", "half", "double", "reloop", "exit"].map((k) => el("button", { type: "button", text: t("dkLoop_" + k), onclick: () => dkLoopOp(k) }));
+  U.cues = Array.from({ length: DECK.CUES }, (_, k) => {
+    const b = el("button", { type: "button", class: "dkcue", style: `--c:${TCOL[k % 4]}`, text: String(k + 1),
+      onclick: (e) => dkCue(k, e.shiftKey), oncontextmenu: (e) => { e.preventDefault(); dkCue(k, true); } });
+    b.addEventListener("pointerdown", () => { b._held = false; b._t = setTimeout(() => { b._held = true; dkCue(k, true); }, 700); });
+    b.addEventListener("pointerup", () => clearTimeout(b._t));
+    b.addEventListener("pointerleave", () => clearTimeout(b._t));
+    b.addEventListener("pointercancel", () => clearTimeout(b._t));
+    b.addEventListener("click", (e) => { if (b._held) { b._held = false; e.stopImmediatePropagation(); } }, true);
+    return b;
+  });
+  U.wave = el("canvas", { class: "dkwave", height: 72, "aria-label": t("dkWave") });
+  U.wave.addEventListener("pointerdown", (e) => {
+    const s = DK.song;
+    if (!s) return;
+    const r = U.wave.getBoundingClientRect(), tm = ((e.clientX - r.left) / r.width) * s.dur;
+    dkSeek(deckSnap(s.g, tm, DK.q));
+    dkRender();
+  });
+  U.pos = el("span", { class: "dkpos" });
+  U.out = el("p", { class: "dkout dim" });
+  U.clockBtn = el("button", { type: "button", hidden: true, text: t("dkClockOn"), onclick: () => { const i = dkClockOut(); if (i >= 0) lvGlobal(i, 1); U.clockBtn.hidden = true; } });
+  U.sinkBtn = el("button", { type: "button", text: t("dkFindOut"), onclick: () => (DK.ctx ? dkSink() : dkCtx().catch((e) => sayK("dkLoadFail", e.message || ""))) });
+  const card = el("div", { class: "card lvcard dkcard" },
+    el("div", { class: "lvhead" }, el("h2", { text: t("dkTitle") }), U.load, U.name, U.file),
+    el("div", { class: "lvgrp" }, U.play, U.back, U.follow, U.sync, U.pos),
+    U.wave,
+    el("div", { class: "lvgrp" }, el("span", { class: "dim", text: t("dkTempo") }), el("span", { class: "seg" }, U.modeF, U.modeL),
+      U.bpm, U.half, U.dbl, U.beat, U.rate),
+    el("div", { class: "lvgrp" }, el("span", { class: "dim", text: t("dkLoopL") }), el("span", { class: "seg" }, ...U.loops), el("span", { class: "seg" }, ...U.lops)),
+    el("div", { class: "lvgrp dkcues" }, el("span", { class: "dim", text: t("dkCues") }), ...U.cues),
+    el("div", { class: "lvgrp" }, U.lowcut, U.q, el("label", { class: "lvgrp" }, el("span", { class: "dim", text: t("dkLevel") }), U.level, U.levelV),
+      el("label", { class: "lvgrp" }, el("span", { class: "dim", text: t("dkLatency") }), U.lat, el("span", { class: "dim", text: "ms" }))),
+    el("div", { class: "lvgrp" }, U.out, U.sinkBtn, U.clockBtn));
+  lvxDecorate(card, "deck");
+  dkRender();
+  return card;
+}
+function dkRender() {
+  const U = DK.ui, s = DK.song;
+  if (!U.play) return;
+  const pr = (b, on) => b.setAttribute("aria-pressed", String(!!on));
+  setLabel(U.play, t(DK.playing ? "dkPause" : "dkPlay"));
+  U.play.classList.toggle("on", DK.playing);
+  [U.play, U.back, U.bpm, U.half, U.dbl, U.beat, ...U.loops, ...U.lops, ...U.cues].forEach((b) => { b.disabled = !s; });
+  U.name.textContent = s ? s.name : t("dkNone");
+  pr(U.follow, DK.follow); pr(U.sync, DK.sync); pr(U.lowcut, DK.lowcut); pr(U.q, DK.q);
+  pr(U.modeF, DK.mode === DECK.FOLLOW); pr(U.modeL, DK.mode === DECK.LEAD);
+  if (s && document.activeElement !== U.bpm) U.bpm.value = s.g.bpm.toFixed(2);
+  const l = DK.loop, n = s && l ? (l.out - l.in) * s.g.bpm / 60 : 0;
+  U.loops.forEach((b, k) => pr(b, l && l.on && Math.abs(n - DECK.LOOPS[k]) < 1e-6));
+  pr(U.lops[0], DK.loopIn != null); pr(U.lops[4], l && l.on);
+  U.cues.forEach((b, k) => { pr(b, DK.cues[k] != null); b.title = DK.cues[k] != null ? `${t("dkCueAt")} ${LVX.clock(DK.cues[k] * 1000)}` : t("dkCueSet"); });
+  /* where the sound goes, and what the FM-1 says about it */
+  const sp = DK.spk, parts = [];
+  parts.push(DK.sink ? `${t("dkOutTo")} ${DK.sink}` : t(!DK.ctx ? "dkOutNone" : DK.ctx.setSinkId ? "dkOutOwn" : "dkOutAuto"));
+  if (dev && dev.info && !dkOk()) parts.push(t("dkNoSpk"));
+  else if (dev && sp && !sp.has) parts.push(t("dkNoSpk"));
+  else if (dev && sp) parts.push(sp.play ? t("dkSpkPlay").replace("{r}", sp.r48 ? "48" : "44.1").replace("{ms}", String(Math.round(sp.fill / (sp.r48 ? 48 : 44.1))))
+    : sp.alt ? t("dkSpkOpen") : t("dkSpkIdle"));
+  U.out.textContent = parts.join(" · ");
+  U.out.classList.toggle("warn", !!(dev && dev.info && (!dkOk() || (sp && !sp.has))));
+  U.clockBtn.hidden = !(DK.sync && LV.s && LV.s.playing && !dkClockFresh() && dkClockOut() >= 0);
+  dkRenderPos();
+}
+function dkRenderPos() {
+  const U = DK.ui, s = DK.song;
+  if (!U.pos) return;
+  if (!s) { U.pos.textContent = ""; U.rate.textContent = ""; dkDraw(); return; }
+  const now = dkNow(), r = dkRates(), pct = (r.rate - 1) * 100;
+  U.pos.textContent = `${LVX.clock(now * 1000)} / ${LVX.clock(s.dur * 1000)} · ${t("dkBeat")} ${Math.max(0, Math.floor(deckBeat(s.g, now)) + 1)}`;
+  U.rate.textContent = `→ ${r.bpm} BPM (${pct >= 0 ? "+" : ""}${pct.toFixed(1)} %)${Math.abs(pct) > 15 ? " " + t("dkStretchWarn") : ""}`
+    + (DK.sync && DK.playing && DK.clk.run && dkClockFresh() && DK.err != null ? ` · ${t("dkSyncErr")} ${Math.round(DK.err * 60000 / s.g.bpm)} ms` : "");
+  dkDraw();
+}
+/* the overview: the peaks, the bars (every 4 beats), the loop, the cues and where the song is */
+function dkDraw() {
+  const cv = DK.ui.wave, s = DK.song;
+  if (!cv) return;
+  const W = Math.max(100, Math.round(cv.clientWidth * (window.devicePixelRatio || 1))), Hh = cv.height;
+  if (cv.width !== W) cv.width = W;
+  const g = cv.getContext("2d"), css = getComputedStyle(document.documentElement), col = (v) => css.getPropertyValue(v).trim();
+  g.fillStyle = col("--s1"); g.fillRect(0, 0, W, Hh);
+  if (!s) return;
+  const x = (tm) => (tm / s.dur) * W, now = dkNow();
+  if (DK.loop) { g.globalAlpha = DK.loop.on ? 0.35 : 0.15; g.fillStyle = col("--t3"); g.fillRect(x(DK.loop.in), 0, Math.max(1, x(DK.loop.out) - x(DK.loop.in)), Hh); g.globalAlpha = 1; }
+  g.fillStyle = col("--s3");
+  for (let b = Math.ceil(deckBeat(s.g, 0) / 4) * 4; ; b += 4) { const tm = deckTime(s.g, b); if (tm > s.dur) break; if (tm >= 0) g.fillRect(Math.round(x(tm)), 0, 1, 6); }
+  const P = s.peaks, n = P.length, play = x(now);
+  for (let c = 0; c < W; c++) {
+    const v = P[Math.min(n - 1, Math.floor((c / W) * n))], h = Math.max(1, v * (Hh - 12));
+    g.fillStyle = c < play ? col("--trk") : col("--dim");
+    g.fillRect(c, (Hh - h) / 2 + 3, 1, h);
+  }
+  DK.cues.forEach((c, k) => { if (c == null) return; g.fillStyle = col(`--t${(k % 4) + 1}`); g.fillRect(Math.round(x(c)), 0, 2, Hh); g.fillText(String(k + 1), Math.round(x(c)) + 3, 10); });
+  g.fillStyle = col("--fg"); g.fillRect(Math.round(play), 0, 2, Hh);
+}
 function lvxDecorate(card, k) {
   const head = card.querySelector(":scope > .lvhead, :scope > h2");
   const help = el("div", { class: "lvhelp", hidden: true });
