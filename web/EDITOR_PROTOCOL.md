@@ -183,7 +183,8 @@ first ones = P_LEVEL.. in order, missing ones = defaults). The KNOB MACROS store
 track's targets and amounts, not their positions) are not in the record: they ride in a **bank tail** in the bank's own
 sector, at byte 0xE00 after the 3080-byte payload (`up_tail_t`: magic "UPM1", 16 × (8 targets as MIDI LEARN codes, 0 =
 none, then 8 signed amounts −64..63), CRC-32; written before the commit header). The payload is unchanged, so older
-firmware reads the bank as before; its own save of the bank erases the sector and the macros go (the presets stay).
+firmware reads the bank as before; its own save of the bank erases the sector and the macros go (the presets stay). Since v13 a
+backup carries each bank's tail as object 17 / 18.
 `UP_PUT` and `UP_ERASE` clear that slot's macros, `UP_LOAD` gives them to the track (each target checked; a bank without a
 valid tail: none). `UP_GET` / `UP_PUT` frames carry no macros. P_COUNT was 53 (P_E0 45) until the SLICER
 parameters (SLCR, PAT, RATE, DEPTH: ids 45..48) went in just before P_E0: P_COUNT 57, P_E0 49; SLOOP 2.0
@@ -283,7 +284,8 @@ G_COUNT 45. An editor reads both from `INFO` and maps a patch file by its own co
 (`persist_t`: colours, low cut, zoom, the panel calibration, the song order, the lights word: lights, SYNC,
 the REC screen's mode and start, USB AUDIO and, since 2.4, MIDI OUT = SEQ (bit 14) and IN = CLOCK (bit 15)),
 **2..5** the projects 1..4 (song sections A..D; length 0 = empty), **6..7** the user preset banks (`up_bank_t`,
-16 records each; 0 = empty; the payload only: a restore drops that bank's KNOB MACROS, the bank tail above), **32..35** the user sample slots USR1..4 (35: SLOOP 2.4) (header + ADPCM data, as in flash; 0 =
+16 records each; 0 = empty; the payload only: a restore drops that bank's KNOB MACROS, the bank tail above, which v13 backs up as
+objects 17, 18), **32..35** the user sample slots USR1..4 (35: SLOOP 2.4) (header + ADPCM data, as in flash; 0 =
 empty). Numbers are 5 × 7 bit (u35, LSB first); data is pack7.
 
 | cmd | Request args | Reply args |
@@ -475,6 +477,67 @@ level + 1), the THROWs (bits), and the 16 drum sounds' TUNE + 8 | DECAY + 4 << 4
 fill bar…) are sent once, never repeated on a timeout. The notes are not SysEx: the page plays them as MIDI notes on
 the tracks' channels (GLO > MIDI; OTHER = SEL: a free channel on the selected track; DR MAP for the drums). A device
 before 2.7 does not answer `LIVE`: the page keeps its mixer and keys (TRACK_MIX, TRACK_PARAM, SET, notes).
+
+## v13: KNOB MACROS and the punch-in FX lanes (fork)
+
+`INFO` ends with 13. Firmware `editor_kmac.c`. A device before v13 does not answer these: the editor hides its macros and
+FX lane tabs.
+
+| cmd | Request args | Reply args |
+| --- | --- | --- |
+| 78 KMAC | track [, k 0..3, s 0..1, id (127 off), amount + 64] | track, 8 × (id (127 off), amount + 64) as `[k × 2 + s]`, then the 4 positions 0..127 |
+| 79 KMAC_POS | track, k, position 0..127 | as KMAC |
+| 80 FXA | op (0 get, 1 clear, 2 write), lane (0 the loop playing, 1..4 section A..D) [, 64 cells] | op, lane, rc, on, 64 cells |
+
+- **KMAC** sets one target as EDIT > MACRO does (`seq.c kmac_set`): an id the track cannot take (`kmac_ok`: not lockable,
+  no range, an engine value the engine does not use, on the drum track only PAN, TFLT, the SLICER and the INSERT) comes back
+  off with amount 0. The amount is −64..63 (−100..+100 % of the parameter's range), clamped. A macro moves its targets for
+  the sound only (`fx.c kmac_apply`): `GET`, `DUMP` and `TRACK_PARAM` keep showing the values set. A sound loaded from a
+  factory preset, INIT or an engine change clears the track's macros; a user preset brings its own.
+- **KMAC_POS** is the visualiser's KNOB 1..4 (`kmac_pos_set`). Both are kept with the working project (the autosave);
+  a section stored keeps the targets and amounts, not the positions.
+- **FXA**: a cell is a sixteenth (64 = four bars; a longer loop repeats the lane every four bars). A cell is an effect 0..26
+  (the `LIVE` page's order, `punch.c PUNCH_NAME`), 126 the flush (FX + REC: effects off there), 127 empty (nothing written:
+  left alone). `on` 0: no lane (every cell 127). Writing the loop's lane takes effect at the next cell and goes to flash
+  with the autosave. A section's lane is written to flash with its project (as SAVE): rc 2 for an empty section, 3 while
+  the song plays, 4 the flash write failed; rc 1 for bad arguments (an op 2 without exactly 64 cells). Any other cell
+  value is taken as empty.
+
+**Backup objects (v13)**, each listed by `BK_LIST` only when there is something in it, so a backup without them is one an
+older editor reads:
+
+- **12**: the working project's side record (`project.c projside_t`, 160 bytes): the FX lane (`fxside_t`: magic "FXA1",
+  64 cells, sum), then the KNOB MACROS (`kmside_t`: magic "KMC2", 4 tracks × 8 MIDI LEARN codes (0 none) and 8 amounts,
+  the 4 × 4 positions, sum). A lane without macros has the second magic 0; macros without a lane, the first.
+- **13..16**: section A..D's side record (same layout; positions 0). Listed only for a stored section.
+- **17, 18**: user preset bank 1, 2's tail (`upreset.c up_tail_t`, 264 bytes: magic "UPM1", 16 × (8 codes, 8 amounts),
+  CRC-32).
+
+A restore checks the magics and sums (CRC for a tail; rc 2 if none is valid) and answers rc 3 while the song plays.
+A project's restore (objects 0, 2..5) drops its side record and a bank's (6, 7) its tail, so the editor writes each
+after its own object: `6, 17, 7, 18, …, 2, 13, 3, 14, 4, 15, 5, 16, 0, 12, 1`. A section's side record (13..16) is
+written to flash with the section; for an empty section it is kept in RAM only. A 72-byte object 12..16 (a lane-only
+record, as 2.8.5 wrote it) is accepted. The editor's song files (`sloop-song`) carry 12..16 the same way; a device
+before v13 answers their `BK_PUT` begin with rc 1 or 5 and the editor skips them.
+
+## v14: the song deck's audio output (fork)
+
+`INFO` ends with 14. Firmware `editor_spk.c`, `usb.c` (`FELUCCA_UAC_OUT`). The FM-1 is also a USB speaker: audio
+interface 3, 16-bit stereo at 44.1 or 48 kHz on an isochronous adaptive OUT endpoint (0x04). What the host plays
+into it is added to the output after the effects and MASTER (and to the USB audio input at USB AUDIO = FULL),
+clamped to the output stage's bound. With GLO > AUDIO CLK on it is in the mono channel; the click channel stays a
+click. The editor's Song deck plays into it.
+
+| cmd | Request args | Reply args |
+| --- | --- | --- |
+| 81 SPK | – | has, alt, r48, play, fill (2 × 7 bits), packets (4 × 7 bits), bad, drops, underruns, starts (2 × 7 bits each) |
+
+- `has` 0: this firmware has no audio output (the reply ends there). `alt` 1: the host plays into it. `r48` 1: at
+  48 kHz. `play` 1: the FM-1 plays the stream (it starts once ~12 ms are buffered, and fades out when the
+  stream stops). `fill`: the frames buffered now (~512 when settled). Counters run from boot; each 14-bit one stops
+  at 16383. `bad`: packets that came with OverRun / DataError. `drops`: packets dropped with the buffer full.
+  `underruns`: the buffer ran dry while playing (the host paused or stopped). `starts`: times playing began.
+- Latency from the host to the FM-1's output: ~12 ms plus the host's own buffering.
 
 ## Notes for the editor
 

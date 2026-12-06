@@ -170,7 +170,8 @@ def cc0_entries(setname, kind):
         else:
             root = hz_to_midi(detect_hz(x, sr))
         x = resample(x, sr, TR)
-        keep = {"oneshot": 1.0, "sus": 0.95, "kit": 0.6, "piano": 1.0}[kind]
+        keep = {"oneshot": 0.85, "sus": 0.95, "kit": 0.6, "piano": 1.0}[kind]   # (song deck: one-shots
+                                                                                   # 1.0 -> 0.85 s, ~7 KB of flash back)
         x = x[:int(keep * TR)]
         n = len(x)
         if kind == "piano":                          # the attack, then a steady tone the envelope (DEC) fades:

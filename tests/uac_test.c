@@ -9,7 +9,10 @@
  *                frames at the I2S rate, as late as the load makes them, packets at 1 kHz: sizes 43..46,
  *                44.1 on average, every frame delivered in order, then an underrun (repeats), an
  *                overrun (drops, the ring never overfills) and a restart.
- * The SIE is never touched (uac_service and usb_poll are not called). */
+ *   requests     ep0_service against a stand-in SIE: the audio output's requests (interface 3, EP 0x04) taken,
+ *                or stalled where it is not offered (menu USB RATE 44.1, -DT_RATE=1: 2.4's descriptors), and the
+ *                CDC requests to the CDC interface wherever it is (4, or 3 without the audio output).
+ * uac_service and usb_poll are not called. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,8 +31,24 @@
 #endif
 static void fm1_delay_ms(uint32_t ms) { (void)ms; }
 #pragma GCC diagnostic ignored "-Wint-to-pointer-cast"   /* SIE register macros (never touched here) */
+/* a stand-in SIE for ep0_service: the header first (usb.c's own #include is then skipped: #pragma once), then
+ * the calls usb.c makes go to these */
+#include "../firmware/hal/fm1_usb.h"
+static uint8_t sie_reg[32], sie_csr0 = 0x01u, sie_count0, t_e0[64];   /* last writes; CSR0 / COUNT0 as read */
+static uint32_t sie_rd_r, t_e0_n;
+static uint32_t t_sie_data(void) { return sie_rd_r == 17u ? sie_csr0 : sie_rd_r == 22u ? sie_count0 : 0u; }
+#define fm1_usb_sie_on() 1u
+#define fm1_usb_sie_wr_start(r, v) (sie_reg[(r) & 31u] = (uint8_t)(v))
+#define fm1_usb_sie_rd_start(r) (sie_rd_r = (r))
+#define fm1_usb_sie_done() 0x8000u
+#define fm1_usb_sie_data() t_sie_data()
+#define fm1_usb_ep0_send(p, n) (t_e0_n = (n), memcpy(t_e0, (p), (n)))
+#define fm1_usb_rx_sync() ((void)0)
 #include "../firmware/src/usb.c"
 #define RATES (FELUCCA_UAC_48K ? T_RATE : 1)   /* 0: both; 1: 44.1 only (as 2.4: a FELUCCA_UAC_48K=0 build); 2: 48 only */
+/* the song deck's audio output offered: built in, and not menu USB RATE 44.1 (which gives 2.4's descriptors) */
+#define SPK (FELUCCA_UAC_OUT && !(FELUCCA_UAC_48K && T_RATE == 1))
+#define CDC_N (3u + SPK)                      /* the CDC interfaces: CDC_N, CDC_N + 1 */
 
 static int fails;
 static int check(const char *what, int ok)
@@ -49,6 +68,8 @@ static void test_descriptors(void)
     uint16_t cl, dl;
     uint32_t total, n, off, nif = 0, i;
     int lens_ok = 1, eps_ok = 1, ac_ok = 0, it_ok = 0, ot_ok = 0, asg_ok = 0, fmt_ok = 0, iso_ok = 0, csep_ok = 0;
+    int it3_ok = 0, ot4_ok = 0, asg3_ok = 0, isout_ok = 0;   /* the song deck's audio output (FELUCCA_UAC_OUT) */
+    int spk_seen = 0, cdc_fn = 0;              /* any part of the audio output; CDC's interface numbers right */
     int alt0_ok = 0, iad_ok = 1, midi_ok = 0, dup_ok = 1, coll_ok = 0;
     uint8_t seen_if[16] = {0}, if_class[16] = {0}, if_sub[16] = {0};
     int cur_if = -1, cur_alt = -1, cur_neps = 0, got_eps = 0, ac_len_left = -1, ac_total = 0, ac_wt = -1;
@@ -77,7 +98,9 @@ static void test_descriptors(void)
     check(RATES == 0 ? "bcdDevice bumped for the audio input at 44.1 / 48 kHz (x.2x)" :
           RATES == 1 ? "bcdDevice of the audio input at 44.1 only (x.1x, as 2.4)" : "bcdDevice of 48 kHz only (x.3x)",
           (dv[12] & 0xF0u) == (RATES == 0 ? 0x20u : RATES == 1 ? 0x10u : 0x30u) && dv[13] == 3);
-    check("bcdDevice +0.08: the AC collection's order of 2.7.2 (the audio streaming interface first)", (dv[12] & 0x0Eu) == 0x08u);
+    check(SPK ? "bcdDevice +0.08 +0.04: the AC collection's order of 2.7.2, the audio output" :
+          "bcdDevice +0.08: the AC collection's order of 2.7.2 (no audio output)",
+          (dv[12] & 0x0Eu) == (SPK ? 0x0Cu : 0x08u));
     check(CDC_SHOWN ? "device class misc / IAD (EF 02 01)" : "device class 0 (per interface)",
           CDC_SHOWN ? dv[4] == 0xEF && dv[5] == 2 && dv[6] == 1 : dv[4] == 0);
     check("configuration: type 2, wTotalLength = the bytes sent", c[1] == 2 && total == n);
@@ -99,10 +122,10 @@ static void test_descriptors(void)
             iad_n++;
             if (d[0] != 8 || d[2] + d[3] > 16)
                 iad_ok = 0;
-            if (iad_n == 1 && !(d[2] == 0 && d[3] == 3 && d[4] == 1))
-                iad_ok = 0;                            /* audio: IF 0..2 */
-            if (iad_n == 2 && !(d[2] == 3 && d[3] == 2 && d[4] == 2))
-                iad_ok = 0;                            /* CDC: IF 3..4 */
+            if (iad_n == 1 && !(d[2] == 0 && d[3] == 3 + SPK && d[4] == 1))
+                iad_ok = 0;                            /* audio: IF 0..3 (0..2 without the audio output) */
+            if (iad_n == 2 && !(d[2] == CDC_N && d[3] == 2 && d[4] == 2))
+                iad_ok = 0;                            /* CDC: IF 4..5 (3..4) */
             break;
         case 4:
             if (cur_if >= 0 && got_eps != cur_neps)
@@ -125,8 +148,13 @@ static void test_descriptors(void)
             got_eps++;
             if (d[2] == 0x84) {
                 iso_ok = d[0] == 9 && d[3] == 0x05 && le16(d + 4) == (RATES == 1 ? 46u : 49u) * 4u && le16(d + 4) <= 1023u &&
-                         d[6] == 1 && cur_alt == 1 && if_sub[cur_if] == 2;
+                         d[6] == 1 && cur_alt == 1 && if_sub[cur_if] == 2 && cur_if == UAC_AS_IF;
             }
+            if (d[2] == 0x04)
+                spk_seen++;
+            if (d[2] == 0x04)                          /* OUT, isochronous adaptive, no feedback endpoint */
+                isout_ok = d[0] == 9 && d[3] == 0x09 && le16(d + 4) == (RATES == 1 ? 46u : 49u) * 4u && d[6] == 1 &&
+                           cur_alt == 1 && if_sub[cur_if] == 2 && cur_if == UAC_SPK_IF;
             if ((d[2] == 0x01 || d[2] == 0x81) && d[3] == 2 && if_sub[cur_if] == 3)
                 midi_ok++;
             if (ep_seen[(d[2] & 15u) + (d[2] >> 7) * 16u]++)
@@ -143,55 +171,167 @@ static void test_descriptors(void)
                     ncoll = d[7];
                     for (i = 0; i < ncoll && i < sizeof coll; i++)
                         coll[i] = d[8 + i];
-                } else if (d[2] == 2) {
-                    it_ok = d[0] == 12 && d[3] == 1 && d[7] == 2 && le16(d + 8) == 3u && le16(d + 4) != 0x0101u;
-                } else if (d[2] == 3) {
-                    ot_ok = d[0] == 9 && d[3] == 2 && le16(d + 4) == 0x0101u && d[7] == 1;
+                } else if (d[2] == 2 && d[3] == 1) {
+                    it_ok = d[0] == 12 && d[7] == 2 && le16(d + 8) == 3u && le16(d + 4) != 0x0101u;
+                } else if (d[2] == 3 && d[3] == 2) {
+                    ot_ok = d[0] == 9 && le16(d + 4) == 0x0101u && d[7] == 1;
+                } else if (d[2] == 2 && d[3] == 3) {
+                    spk_seen++;
+                    it3_ok = d[0] == 12 && le16(d + 4) == 0x0101u && d[7] == 2 && le16(d + 8) == 3u;
+                } else if (d[2] == 3 && d[3] == 4) {
+                    spk_seen++;
+                    ot4_ok = d[0] == 9 && le16(d + 4) == 0x0301u && d[7] == 3;
                 }
             } else if (if_class[cur_if] == 1 && if_sub[cur_if] == 2) {   /* audio streaming */
-                if (d[2] == 1)
+                if (d[2] == 1 && cur_if == UAC_AS_IF)
                     asg_ok = d[0] == 7 && d[3] == 2 && le16(d + 5) == 1u;
+                else if (d[2] == 1 && cur_if == UAC_SPK_IF && ++spk_seen)
+                    asg3_ok = d[0] == 7 && d[3] == 3 && le16(d + 5) == 1u;
                 else if (d[2] == 2)
-                    fmt_ok = RATES == 0 ? d[0] == 14 && d[3] == 1 && d[4] == 2 && d[5] == 2 && d[6] == 16 && d[7] == 2 &&
+                    fmt_ok += RATES == 0 ? d[0] == 14 && d[3] == 1 && d[4] == 2 && d[5] == 2 && d[6] == 16 && d[7] == 2 &&
                              (d[8] | d[9] << 8 | d[10] << 16) == 44100 && (d[11] | d[12] << 8 | d[13] << 16) == 48000 :
                              d[0] == 11 && d[3] == 1 && d[4] == 2 && d[5] == 2 && d[6] == 16 && d[7] == 1 &&
                              (d[8] | d[9] << 8 | d[10] << 16) == (RATES == 1 ? 44100 : 48000);
+            } else if (if_class[cur_if] == 2 && cur_if == CDC_N) {   /* CDC: call management, union */
+                if (d[2] == 1)
+                    cdc_fn += d[4] == CDC_N + 1;
+                else if (d[2] == 6)
+                    cdc_fn += d[3] == CDC_N && d[4] == CDC_N + 1;
             }
             break;
         case 0x25:
             if (d[2] == 1 && if_sub[cur_if] == 2)
-                csep_ok = d[0] == 7 && (d[3] & 1u);
+                csep_ok += d[0] == 7 && (d[3] & 1u);
             break;
         }
         off += d[0];
     }
     if (cur_if >= 0 && got_eps != cur_neps)
         eps_ok = 0;
-    coll_ok = ncoll == 2 && if_sub[coll[0]] == 2 && if_sub[coll[1]] == 3;   /* (2.7.2: audio streaming first, for
-                                                       * macOS up to 15; usb.c, the AC header) */
+    coll_ok = SPK ? ncoll == 3 && coll[0] == UAC_AS_IF && coll[1] == UAC_SPK_IF && if_sub[coll[2]] == 3 :
+                    ncoll == 2 && coll[0] == UAC_AS_IF && if_sub[coll[1]] == 3;
+                                                      /* (2.7.2: audio streaming first, for macOS up to 15; usb.c,
+                                                       * the AC header) */
     for (i = 0; i < ncoll && i < sizeof coll; i++)
         if (coll[i] >= 16 || if_class[coll[i]] != 1 || (if_sub[coll[i]] != 2 && if_sub[coll[i]] != 3))
             coll_ok = 0;
 
     check("descriptor lengths add up to wTotalLength", lens_ok && off == n);
-    check("bNumInterfaces = the interfaces present", c[4] == nif && nif == (CDC_SHOWN ? 5u : 3u));
+    check("bNumInterfaces = the interfaces present", c[4] == nif && nif == (CDC_SHOWN ? 5u : 3u) + SPK);
     check("each interface setting has bNumEndpoints endpoints", eps_ok);
     check("endpoint addresses unique", dup_ok);
     check("AC header: UAC 1.00, length 8 + collection", ac_ok);
     check("AC header wTotalLength = the class-specific AC descriptors", ac_len_left == 0 && ac_total == ac_wt);
-    check("AC collection: the MIDI and audio streaming interfaces", coll_ok);
+    check(SPK ? "AC collection: the two audio streaming interfaces, then MIDI" :
+          "AC collection: the audio streaming interface, then MIDI", coll_ok);
     check("input terminal 1: 2 ch, L R, not USB streaming", it_ok);
     check("output terminal 2: USB streaming, source 1", ot_ok);
+#if SPK
+    check("input terminal 3: USB streaming, 2 ch, L R (the song deck)", it3_ok);
+    check("output terminal 4: speaker, source 3", ot4_ok);
+    check("AS general (IF3): terminal 3, PCM", asg3_ok);
+    check(RATES == 1 ? "EP 0x04: isochronous adaptive OUT, 184 B, every frame, IF3 alt 1" :
+          "EP 0x04: isochronous adaptive OUT, 196 B, every frame, IF3 alt 1", isout_ok && spk_seen == 4);
+#else
+    check("no audio output: no terminal 3 / 4, audio streaming IF3, EP 0x04", !spk_seen && !it3_ok && !ot4_ok &&
+          !asg3_ok && !isout_ok && !(if_class[UAC_SPK_IF] == 1 && if_sub[UAC_SPK_IF] == 2));
+#endif
     check("AS alt 0 has no endpoint", alt0_ok);
     check("AS general: terminal 2, PCM", asg_ok);
     check(RATES == 0 ? "type I format: 2 ch, 2-byte subframe, 16 bit, 44100 and 48000 Hz (2.5)" :
-          RATES == 1 ? "type I format: 2 ch, 16 bit, 44100 Hz only" : "type I format: 2 ch, 16 bit, 48000 Hz only", fmt_ok);
+          RATES == 1 ? "type I format: 2 ch, 16 bit, 44100 Hz only" : "type I format: 2 ch, 16 bit, 48000 Hz only",
+          fmt_ok == 1 + SPK);
     check(RATES == 1 ? "EP 0x84: isochronous async, 184 B (46 frames), every frame, alt 1" :
           "EP 0x84: isochronous async, 196 B (49 frames), every frame, alt 1", iso_ok);
-    check("CS endpoint: sampling frequency control", csep_ok);
+    check(SPK ? "CS endpoints (IN, OUT): sampling frequency control" : "CS endpoint (IN): sampling frequency control",
+          csep_ok == 1 + SPK);
     check("MIDI bulk endpoints 0x01 / 0x81 unchanged", midi_ok == 2);
-    snprintf(name, sizeof name, "IADs: %s", CDC_SHOWN ? "audio IF 0-2, CDC IF 3-4" : "none");
+    snprintf(name, sizeof name, "IADs: %s", !CDC_SHOWN ? "none" : SPK ? "audio IF 0-3, CDC IF 4-5" :
+             "audio IF 0-2, CDC IF 3-4");
     check(name, iad_ok && iad_n == (CDC_SHOWN ? 2 : 0));
+    if (CDC_SHOWN) {
+        snprintf(name, sizeof name, "CDC: IF %u communication, %u data; call management, union", CDC_N, CDC_N + 1);
+        check(name, if_class[CDC_N] == 2 && if_class[CDC_N + 1] == 0x0A && cdc_fn == 2);
+    }
+}
+
+/* ----------------------------------------------------------------- the requests --- */
+/* one SETUP through ep0_service: what it wrote to CSR0 last (ACK, STALL, a data stage to come, or data sent) */
+enum { R_ACK = 0x48, R_STALL = 0x60, R_DATA_IN = 0x40, R_SENT = 0x0A };
+static uint32_t setup(uint8_t bm, uint8_t req, uint16_t wvalue, uint16_t windex, uint16_t wlength)
+{
+    const uint8_t s[8] = {bm, req, (uint8_t)wvalue, (uint8_t)(wvalue >> 8), (uint8_t)windex, (uint8_t)(windex >> 8),
+                          (uint8_t)wlength, (uint8_t)(wlength >> 8)};
+    memcpy(ep0buf, s, 8);
+    sie_reg[S_CSR0] = 0xEEu;
+    t_e0_n = 0;
+    ep0_service();
+    return sie_reg[S_CSR0];
+}
+static uint32_t data_out(const uint8_t *p, uint8_t n)  /* the data stage of a request from the host */
+{
+    memcpy(ep0buf, p, n);
+    sie_count0 = n;
+    sie_reg[S_CSR0] = 0xEEu;
+    ep0_service();
+    sie_count0 = 0;
+    return sie_reg[S_CSR0];
+}
+
+static void test_requests(void)
+{
+    static const uint8_t HZ48[3] = {0x80, 0xBB, 0x00}, HZ441[3] = {0x44, 0xAC, 0x00};
+    char name[120];
+    uint32_t r;
+#if !FELUCCA_UAC_OUT
+    struct { uint8_t alt, r48; } spk;                  /* (built without the audio output: stays 0) */
+#endif
+    usb.config = 1;
+    spk.alt = 0;
+    spk.r48 = 0;
+    r = setup(0x01, 0x0B, 1, UAC_SPK_IF, 0);           /* SET_INTERFACE 3, alt 1 */
+    check(SPK ? "SET_INTERFACE 3 alt 1: the audio output plays" : "SET_INTERFACE 3 alt 1: stalls (no audio output)",
+          SPK ? r == R_ACK && spk.alt == 1 : r == R_STALL && spk.alt == 0);
+    r = setup(0x81, 0x0A, 0, UAC_SPK_IF, 1);           /* GET_INTERFACE 3 */
+    check(SPK ? "GET_INTERFACE 3: alt 1" : "GET_INTERFACE 3: alt 0", r == R_SENT && t_e0_n == 1 && t_e0[0] == SPK);
+    r = setup(0x01, 0x0B, 0, UAC_SPK_IF, 0);
+    check("SET_INTERFACE 3 alt 0: taken", r == R_ACK && spk.alt == 0);
+    r = setup(0x22, 0x01, 0x0100, 0x04, 3);            /* SET_CUR sampling frequency, EP 0x04 */
+    if (SPK) {
+        r = r == R_DATA_IN ? data_out(HZ48, 3) : 0u;
+        check("SET_CUR EP 0x04, 48000 Hz: taken", r == R_ACK && spk.r48 == FELUCCA_UAC_48K);
+    } else {
+        check("SET_CUR EP 0x04: stalls (no audio output)", r == R_STALL && spk.r48 == 0);
+    }
+    r = setup(0xA2, 0x81, 0x0100, 0x04, 3);            /* GET_CUR, EP 0x04 */
+    check(SPK ? "GET_CUR EP 0x04: the rate" : "GET_CUR EP 0x04: stalls", SPK ? r == R_SENT && t_e0_n == 3 :
+          r == R_STALL);
+    r = setup(0x02, 0x01, 0, 0x04, 0);                 /* CLEAR_FEATURE(ENDPOINT_HALT), EP 0x04 */
+    check(SPK ? "CLEAR_FEATURE EP 0x04: taken (isochronous)" : "CLEAR_FEATURE EP 0x04: stalls (not described)",
+          r == (SPK ? R_ACK : R_STALL));
+    r = setup(0x22, 0x01, 0x0100, 0x84, 3);            /* the audio input: in every mode */
+    r = r == R_DATA_IN ? data_out(HZ441, 3) : 0u;
+    check("SET_CUR EP 0x84, 44100 Hz: taken", r == R_ACK && uac.r48 == (RATES == 2));
+#if FELUCCA_CDC
+    if (CDC_SHOWN) {
+        static const uint8_t LINE[7] = {0x80, 0x25, 0x00, 0x00, 0, 0, 8};   /* 9600 8N1 */
+        cdc.dtr = 0;
+        r = setup(0x21, 0x22, 1, CDC_N, 0);            /* SET_CONTROL_LINE_STATE: DTR */
+        snprintf(name, sizeof name, "CDC IF %u: SET_CONTROL_LINE_STATE taken", CDC_N);
+        check(name, r == R_ACK && cdc.dtr == 1);
+        r = setup(0x21, 0x20, 0, CDC_N, 7);            /* SET_LINE_CODING */
+        r = r == R_DATA_IN ? data_out(LINE, 7) : 0u;
+        r = r == R_ACK ? setup(0xA1, 0x21, 0, CDC_N, 7) : 0u;   /* GET_LINE_CODING */
+        snprintf(name, sizeof name, "CDC IF %u: SET_LINE_CODING, GET_LINE_CODING", CDC_N);
+        check(name, r == R_SENT && t_e0_n == 7 && !memcmp(t_e0, LINE, 7));
+        r = setup(0x01, 0x0B, 1, CDC_N, 0);            /* SET_INTERFACE CDC alt 1: it has none */
+        snprintf(name, sizeof name, "CDC IF %u: SET_INTERFACE alt 1 stalls, alt 0 taken", CDC_N);
+        check(name, r == R_STALL && setup(0x01, 0x0B, 0, CDC_N, 0) == R_ACK && spk.alt == 0);
+        cdc.dtr = 0;
+    }
+#endif
+    (void)name;
+    usb.config = 0;
 }
 
 /* --------------------------------------------------------------------- the ring --- */
@@ -401,11 +541,12 @@ static void test_rate(void)
     for (i = 0; i < sizeof T / sizeof T[0]; i++) {
         uac.go = 1;
         uac_rate_set(T[i].hz);
-        ok &= uac.r48 == T[i].r48;
-        if (i && T[i].r48 != T[i - 1].r48)
+        ok &= uac.r48 == (FELUCCA_UAC_48K && T[i].r48);   /* (built without 48 kHz: always 44.1) */
+        if (i && FELUCCA_UAC_48K && T[i].r48 != T[i - 1].r48)
             ok &= uac.go == 0;                          /* a change re-primes */
     }
-    check("SET_CUR: 44100 / 48000, the nearer of the two; a change re-primes", ok);
+    check(FELUCCA_UAC_48K ? "SET_CUR: 44100 / 48000, the nearer of the two; a change re-primes" :
+          "SET_CUR: 44100 whatever the host asks (built without 48 kHz)", ok);
 #if FELUCCA_UAC_48K
     {   /* 2.7 beta, menu USB RATE: whatever the host asks, the one rate described */
         int ok1 = 1, ok2 = 1;
@@ -517,6 +658,7 @@ int main(void)
 {
     printf("-- USB audio input, CDC %s\n", T_CDC == 2 ? "built in, USB SERIAL OFF" : T_CDC ? "on" : "off");
     test_descriptors();
+    test_requests();
 #if FELUCCA_UAC_48K
     usb_rate_mode = 0;                                 /* (the rest: AUTO, the rates the host picks) */
 #endif

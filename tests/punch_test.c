@@ -311,7 +311,10 @@ int main(int argc, char **argv)
             assert(!trk[0].step[0].n && !trk[0].v[0].active);
             fm1_in.notes = 0;
             events_block(CTL);
-            assert(punch.req == -1);
+            /* the key let go. Playing with REC on, the tap went into the FX lane (2.8.5: kept in its 1/16) and the lane
+             * may replay it to the end of that cell: what plays now is the lane's, never the released key's */
+            assert(!punch.live && !punch.keybit);
+            assert(punch.req == -1 || (fxa.drove && fxa.on && punch.req == w));
         }
         assert(seen == (1u << PUNCH_NFX) - 1u);         /* every effect on a key of its own */
         assert(punch_key(0) == 0 && punch_key(26) == 15);
@@ -320,6 +323,8 @@ int main(int argc, char **argv)
         song.rec = 0;
         transport_req = 2;
         events_block(CTL);
+        assert(punch.req == -1);                        /* stopped: the lane lets go */
+        fxa.on = 0;                                     /* (the recorded taps: no lane for what follows) */
     }
     punch_new_fx();
     if (f) {   /* demo: one beat dry, then each effect for one beat with a beat dry between */

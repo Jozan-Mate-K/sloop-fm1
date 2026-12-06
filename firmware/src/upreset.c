@@ -297,6 +297,38 @@ UI_SMALL static int up_put(uint32_t k, const up_rec_t *r, const kmac_rec_t *m)
     return rc;
 }
 
+#ifndef UP_HOST
+/* (v13) the editor's restore of bank b's tail (backup objects 17, 18): raw (n bytes, 0: none; staged in the project
+ * buffer, which up_stage shares: copied out first), checked, then the bank written again with it. A bank not in flash:
+ * nothing to carry it (its slots are empty). rc as BK_PUT's: 0 ok, 2 invalid, 4 flash */
+UI_SMALL static uint32_t up_tail_restore(uint32_t b, const void *raw, uint32_t n)
+{
+    up_tail_t t;
+    up_bank_t *bk = (up_bank_t *)up_stage();
+    int rc = 0;
+    b %= NELEM(up_bank_xip);
+    if (n && (n != sizeof t || !up_tail_ok((const up_tail_t *)raw)))
+        return 2;
+    if (n)
+        memcpy(&t, raw, sizeof t);
+    if (!up_bank_xip[b])
+        return 0;
+    memcpy(bk, up_bank_xip[b], sizeof *bk);
+#if FELUCCA_FLASH
+    if (!flash_ok)
+        return 4;
+    st_tail = n ? &t : 0;
+    st_tail_len = n ? sizeof t : 0u;
+    rc = st_save(OBJ_UPRESET0 + b, bk, sizeof *bk);
+    st_tail = 0;
+    st_tail_len = 0;
+#endif
+    up_bank_find(b);
+    up_gen++;
+    return rc ? 4u : 0u;
+}
+#endif
+
 UI_SMALL static void up_slot_label(char *b, uint32_t k)  /* "U07" */
 {
     b[0] = 'U';

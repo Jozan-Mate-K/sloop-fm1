@@ -274,14 +274,15 @@ static void cmd_rand(int bit8)
         ED_UP_STORE, ED_UP_LOAD, ED_UP_ERASE, ED_WATCH, ED_CHANGED, ED_RELOAD, ED_PING, ED_STEP_CHANGED, ED_TRACK,
         ED_TRACK_MIX, ED_TRACK_DUMP, ED_TRACK_STEP, ED_TRACK_PARAM, ED_TRACK_CHANGED, ED_DRUM_STEP, ED_BK_LIST, ED_BK_GET,
         ED_BK_PUT, ED_LOCK_GET, ED_LOCK_SET, ED_MICRO_GET, ED_MICRO_SET, ED_FILL_GET, ED_FILL_SET, ED_FM6_GET, ED_FM6_PUT,
-        ED_FM6_LIST, ED_FM6_ERASE, 72, 73, 74, 75, 76, ED_LIVE};
+        ED_FM6_LIST, ED_FM6_ERASE, 72, 73, 74, 75, 76, ED_LIVE, ED_KMAC, ED_KMAC_POS, ED_FXA};
     static const uint32_t EXP[128] = {[ED_GET] = 2, [ED_SET] = 4, [ED_DESC] = 2, [ED_STEP_GET] = 1, [ED_STEP_SET] = 12,
         [ED_PRESET] = 2, [ED_PROJECT] = 2, [ED_NAMES] = 1, [ED_SMP_BEGIN] = 1, [ED_SMP_WRITE] = 300, [ED_SMP_END] = 550,
         [ED_SMP_ERASE] = 1, [ED_UP_LIST] = 2, [ED_UP_GET] = 1, [ED_UP_PUT] = 3 + 13 + 2 * P_COUNT + 32, [ED_UP_STORE] = 6,
         [ED_UP_LOAD] = 1, [ED_UP_ERASE] = 1, [ED_WATCH] = 1, [ED_TRACK] = 1, [ED_TRACK_MIX] = 4, [ED_TRACK_DUMP] = 1,
         [ED_TRACK_STEP] = 13, [ED_TRACK_PARAM] = 4, [ED_DRUM_STEP] = 14, [ED_BK_GET] = 8, [ED_BK_PUT] = 12,
         [ED_LOCK_GET] = 1, [ED_LOCK_SET] = 5, [ED_MICRO_GET] = 1, [ED_MICRO_SET] = 3, [ED_FILL_GET] = 1, [ED_FILL_SET] = 3,
-        [ED_FM6_GET] = 2, [ED_FM6_PUT] = 130, [ED_FM6_ERASE] = 1, [73] = 1, [74] = 24, [76] = 3, [ED_LIVE] = 5};
+        [ED_FM6_GET] = 2, [ED_FM6_PUT] = 130, [ED_FM6_ERASE] = 1, [73] = 1, [74] = 24, [76] = 3, [ED_LIVE] = 5,
+        [ED_KMAC] = 5, [ED_KMAC_POS] = 3, [ED_FXA] = 2 + FXA_MAX};
     uint8_t f[700];
     uint32_t cmd = rn(10) == 0 ? rn(bit8 ? 256 : 128) : CMDS[rn(sizeof CMDS)], e = cmd < 128 ? EXP[cmd] : 0, na, i;
     switch (rn(8)) {
@@ -302,6 +303,9 @@ static void cmd_rand(int bit8)
     if ((cmd == ED_SET || cmd == ED_GET || cmd == ED_DESC) && na >= 2 && rn(2)) { f[4] = (uint8_t)rn(2); f[5] = (uint8_t)rn(f[4] ? G_COUNT + 2 : P_COUNT + 2); }
     if (cmd == ED_SET && na >= 4 && rn(2)) v14(f + 6, rval());
     if (cmd == ED_LIVE && na >= 1 && rn(2)) f[4] = (uint8_t)rn(14);
+    if ((cmd == ED_KMAC || cmd == ED_KMAC_POS) && na >= 4 && rn(2)) { f[4] = (uint8_t)rn(NTRK + 1); f[5] = (uint8_t)rn(KM_N + 1); f[6] = (uint8_t)rn(3); }
+    if (cmd == ED_KMAC && na >= 4 && rn(2)) f[7] = (uint8_t)(rn(4) ? rn(P_COUNT + 2) : 127);
+    if (cmd == ED_FXA && na >= 2 && rn(2)) { f[4] = (uint8_t)rn(4); f[5] = (uint8_t)rn(6); }
     if ((cmd == ED_TRACK_PARAM || cmd == ED_LOCK_SET) && na >= 3 && rn(2)) { f[4] = (uint8_t)rn(NTRK); f[5] = (uint8_t)rn(cmd == ED_LOCK_SET ? NSTEP : P_COUNT); }
     if (cmd == ED_LOCK_SET && na >= 5 && rn(2)) { f[6] = (uint8_t)rn(P_COUNT); v14(f + 7, rval()); }
     if (cmd == ED_TRACK_PARAM && na >= 4 && rn(2)) v14(f + 6, rval());
@@ -330,13 +334,13 @@ static void fz_seq_step(void)
     }
     if (r < 45) { cmdv(ED_BK_LIST, a, 0); return; }
     if (r < 48) {                                 /* GET of a random object */
-        uint32_t id = rn(2) ? rn(12) : 32 + rn(5), off = rn(2) ? 0 : rn(4096), cnt = 1 + rn(256);
+        uint32_t id = rn(2) ? rn(19) : 32 + rn(5), off = rn(2) ? 0 : rn(4096), cnt = 1 + rn(256);
         n = 0; a[n++] = (uint8_t)id; n += put5(a + n, off); a[n++] = cnt & 127; a[n++] = (uint8_t)(cnt >> 7);
         cmdv(ED_BK_GET, a, n);
         return;
     }
     if (r < 58) {                                 /* restore an object */
-        uint32_t id = rn(12);
+        uint32_t id = rn(19);
         switch (id) {
         case 0: case 2: case 3: case 4: case 5:
             if (rn(3)) { proj_random((project_t *)raw); len = sizeof(project_t); }
@@ -375,6 +379,28 @@ static void fz_seq_step(void)
             t->magic = rn(4) ? THEME_MAGIC : THEME_MAGIC1;
             t->crc = st_crc32(t, 36);
             len = rn(8) ? (t->magic == THEME_MAGIC ? sizeof *t : 36) : 0;
+            break;
+        }
+        case 12: case 13: case 14: case 15: case 16: {   /* (v13) a side record: a lane, KNOB MACROS, any codes */
+            projside_t *ps = (projside_t *)raw;
+            uint32_t j;
+            rbytes(raw, sizeof *ps, 1);
+            for (j = 0; j < NTRK * KM_N * 2u; j++)
+                if (rn(2)) ps->km.m.t[j / (KM_N * 2u)].c[j % (KM_N * 2u)] = (uint8_t)rn(130);
+            ps->fx.magic = rn(3) ? FXSIDE_MAGIC : 0u; ps->fx.sum = fxside_sum(&ps->fx) ^ (rn(10) ? 0u : 1u);
+            ps->km.magic = rn(3) ? KMSIDE_MAGIC : 0u; ps->km.sum = kmside_sum(&ps->km) ^ (rn(10) ? 0u : 1u);
+            len = rn(8) ? sizeof *ps : rn(2) ? sizeof ps->fx : rn(sizeof *ps + 1);
+            break;
+        }
+        case 17: case 18: {                       /* (v13) a bank's KNOB MACROS tail */
+            up_tail_t *tl = (up_tail_t *)raw;
+            uint32_t j;
+            rbytes(raw, sizeof *tl, 1);
+            for (j = 0; j < UP_PER_BANK * KM_N * 2u; j++)
+                if (rn(2)) tl->s[j / (KM_N * 2u)].c[j % (KM_N * 2u)] = (uint8_t)rn(130);
+            tl->magic = rn(8) ? UP_TAIL_MAGIC : 0u;
+            tl->crc = st_crc32(tl, sizeof *tl - 4u) ^ (rn(10) ? 0u : 1u);
+            len = rn(8) ? sizeof *tl : 0;
             break;
         }
         default: len = 0;

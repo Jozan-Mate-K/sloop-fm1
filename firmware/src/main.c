@@ -96,6 +96,10 @@ void fm1_timer5_irq(void)
         if (usb_due)
             uac_service();
 #endif
+#if FELUCCA_UAC_OUT
+        if (usb_due)
+            spk_service();                      /* (the song deck: an OUT packet cannot wait either) */
+#endif
         t5_nested_ticks += fm1_ticks() - t0;
         return;
     }
