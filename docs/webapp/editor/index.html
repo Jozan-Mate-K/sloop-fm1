@@ -4697,6 +4697,17 @@ function deckCue(v) {
 }
 /* reloop: the loop turns on; it jumps back to its start only from past its end (before or inside it, the song plays into it) */
 const deckReloop = (l, now) => ({ jump: now >= l.out });
+/* the song list: entries { id, name, size, bpm?, dur?, file? } (file: kept in memory only, not stored). New entries
+   appended (an id already there, or none, skipped); one removed; one changed. Never in place */
+function deckListAdd(list, entries) {
+  const ids = new Set(list.map((e) => e.id)), out = list.slice();
+  for (const e of entries || []) if (e && e.id != null && !ids.has(e.id)) { ids.add(e.id); out.push({ ...e }); }
+  return out;
+}
+const deckListRemove = (list, id) => list.filter((e) => e.id !== id);
+const deckListSet = (list, id, patch) => list.map((e) => (e.id === id ? { ...e, ...patch } : e));
+/* what is stored ("deck-list"): the entries whose file is stored, without a file */
+const deckListKept = (list) => list.filter((e) => !e.file).map(({ id, name, size, bpm, dur }) => ({ id, name, size, bpm, dur }));
 /* the tempo modes: the song follows the FM-1's BPM, or the FM-1 is set to the song's (an integer: the rest by the rate) */
 function deckRate(mode, fmBpm, songBpm) {
   if (mode === DECK.LEAD) {
@@ -4725,10 +4736,12 @@ function deckBarAt(g, t) {
 }
 /* the first clock beat on a bar at least leadB after clkB */
 const deckArm = (clkB, leadB) => Math.ceil((clkB + leadB) / DECK.BAR - 1e-9) * DECK.BAR;
+/* a loop's length in beats */
+const deckLoopBeats = (g, l) => ((l.out - l.in) * g.bpm) / 60;
 /* a loop's length in whole bars (within 0.01 beat), else 0 */
 function deckLoopBars(g, l) {
   if (!l) return 0;
-  const n = ((l.out - l.in) * g.bpm) / 60, b = Math.round(n / DECK.BAR);
+  const n = deckLoopBeats(g, l), b = Math.round(n / DECK.BAR);
   return b >= 1 && Math.abs(n - b * DECK.BAR) <= 0.01 ? b : 0;
 }
 /* where a loop is at clock beat targetB, as if the deck had started it on START (its start, when not whole bars) */
@@ -4990,6 +5003,11 @@ const TEXT = {
     lvxScenesHint: "シーンはミックス、センド、フィルタ、各音色のノブ、INSERT、アルペジオ、マスターを記憶します（＋音色：プリセットとキットも、＋テンポ：BPM も）。タップ：呼び出し（モーフの小節数で）。保存→シーン：今の音を記憶。ダブルクリック：名前。F1–F8 呼び出し、Shift+F1–F8 保存。",
     lvxSub_deck: "このスマホ／パソコンの曲を FM-1 のテンポに合わせ、FM-1 の出力から鳴らします。",
     lvxHelp_deck: "曲を読み込む：音声ファイル（MP3、WAV、AAC…）。テンポと拍を自動で見つけます。違っていたら ÷2 ×2、数値を直す、または拍の頭で「ここが拍」。\n音は FM-1 の USB オーディオ出力へ送られ、FM-1 のエフェクトの後に足されます（エフェクトもマスターも曲にはかかりません）。AUDIO CLK がオンならモノのチャンネルに入り、クリックはそのまま。\nテンポ：「FM-1 に合わせる」は曲を FM-1 の BPM で（音程はそのまま）、「曲に合わせる」は FM-1 の BPM を曲のテンポにします。\nFM-1 の再生中（同期オン、MIDI クロックあり）に再生を押すと「待機中」になり、曲は FM-1 の次の小節の頭から入ります（近い小節から、ループ中はループの位置から）。START で合流：FM-1 の START で曲が始まるのは小節単位のループ中だけ（2 小節目から、ループの位置で）。FM-1 と停止：FM-1 の STOP で曲も止まります。ここが小節の頭：小節の 1 拍目で押す（曲ごとに保存）。同期：FM-1 の MIDI クロック（GLO > MIDI 3 > CLOCK OUT）で拍を合わせ続けます。ずれて聞こえたら遅延（ms）で調整。\nループ：1/4〜32 拍の自動ループ（もう一度で解除）、IN / OUT で自由に、÷2 ×2、リループ、解除。キュー：空のパッドで今の位置、ループ中ならそのループを記録。記録済みの位置はそこへ、ループはその頭へ移ってループします（クオンタイズ時は次の拍で）。リループ：ループの前や中ならそのまま進んでループに入り、ループを過ぎていれば頭へ戻ります。Shift＋クリック、右クリック、長押しで削除。\nローカット：約 300 Hz 以下を切ります（キックとベースは FM-1 に任せる）。キュー、ループ、テンポの直しは曲ごとにこのブラウザに残ります。",
+    dkListTitle: "曲リスト", dkListEmpty: "曲はまだありません。「曲を読み込む」で追加（複数選べます）。",
+    dkListGo: "この曲をデッキに読み込む", dkListStop: "曲を変えるには、まずデッキを止めてください。", dkListDel: "リストから削除",
+    dkListTemp: "このセッションのみ", dkListDelFail: "保存に失敗したため、リストから削除できません：", dkListMem: "曲をこのブラウザに保存できません（容量不足？）。このセッションの間だけリストに残ります。",
+    lvxSub_decklist: "読み込んだ曲はこのブラウザに残ります。選んでデッキへ。",
+    lvxHelp_decklist: "曲を読み込む：選んだ曲（複数可）はすべてこのリストに入り、ブラウザに保存されます（アプリを閉じても残ります）。デッキに曲がなければ最初の曲を読み込みます。\n行を押すとその曲をデッキに読み込みます（再生中・待機中はできません。先に止めてください）。テンポと長さは一度読み込むと表示されます。キュー、ループ、テンポの直しは今までどおり曲ごとに残ります。\n✕ でリストとブラウザから削除（デッキで鳴っている曲は次の曲を読み込むまで鳴り続けます）。保存できない時（容量不足、プライベートウィンドウ）は、このセッションの間だけリストに残ります。",
     dkTitle: "ソングデッキ", dkLoad: "曲を読み込む", dkNone: "曲なし", dkPlay: "再生", dkPause: "一時停止", dkStart: "頭へ",
     dkFollow: "START で合流", dkFollowTip: "FM-1 の START で、小節単位のループ中なら曲が次の小節からループの位置で入ります",
     dkStopF: "FM-1 と停止", dkStopFTip: "FM-1 の STOP で曲も止めます", dkArmed: "待機中", dkArmIn: "あと {n} 拍",
@@ -5351,8 +5369,13 @@ const TEXT = {
     lvxWithSounds: "+ sounds", lvxWithTempo: "+ tempo", lvxCross: "crossfader", lvxNoAB: "Store scenes A and B first (the two lists beside the crossfader).",
     lvxScenesHint: "A scene keeps the mix, the sends, the filters, each sound's knobs, the INSERT, the arp and the master bus (+ sounds: the presets and kit too; + tempo: the BPM). Tap: recall (over the morph's bars). STORE then a scene: keep what plays now. Double-click: rename. F1–F8 recall, Shift+F1–F8 store.",
     lvxSub_deck: "A song from this phone or computer, at the FM-1's tempo, out of the FM-1.",
-    lvxHelp_deck: "load song: an audio file (MP3, WAV, AAC…). The tempo and the beats are found by themselves; if they are off, ÷2 ×2, type the BPM, or press “beat here” on a beat.\nThe sound goes to the FM-1's USB audio output and is added after the FM-1's effects (no effect and no MASTER on the song). With AUDIO CLK on it is in the mono channel; the click stays a click.\ntempo: “to the FM-1” plays the song at the FM-1's BPM (the pitch kept); “to the song” sets the FM-1's BPM to the song's.\nplay while the FM-1 plays (sync on, its MIDI clock coming in): the button shows “armed” and the song comes in on the FM-1's next bar (from the nearest bar, or in a loop at the loop's place). joins on START: the FM-1's START starts the song only in a whole-bar loop (on bar 2, in the loop's phase). stops with the FM-1: its STOP stops the song. bar starts here: press on a bar's first beat (kept per song). sync: keeps the beats together by the FM-1's MIDI clock (GLO > MIDI 3 > CLOCK OUT). If it sounds early or late, set the latency (ms).\nloop: auto loops of 1/4 to 32 beats (again: off), IN / OUT for your own, ÷2 ×2, reloop, exit. cues: an empty pad keeps the playhead, or the loop that is on; a pad with a point jumps there, one with a loop jumps to the loop's start and loops (with quantize, at the next beat). reloop: before or inside the loop, the song plays on into it; past its end, it jumps back to its start. Shift-click, right-click or a long press deletes it.\nlow cut: cuts below ~300 Hz (leave the kick and bass to the FM-1). Cues, loops and tempo fixes stay in this browser, per song.",
-    dkTitle: "song deck", dkLoad: "load song", dkNone: "no song", dkPlay: "play", dkPause: "pause", dkStart: "to start",
+    lvxHelp_deck: "load songs: audio files (MP3, WAV, AAC…). The tempo and the beats are found by themselves; if they are off, ÷2 ×2, type the BPM, or press “beat here” on a beat.\nThe sound goes to the FM-1's USB audio output and is added after the FM-1's effects (no effect and no MASTER on the song). With AUDIO CLK on it is in the mono channel; the click stays a click.\ntempo: “to the FM-1” plays the song at the FM-1's BPM (the pitch kept); “to the song” sets the FM-1's BPM to the song's.\nplay while the FM-1 plays (sync on, its MIDI clock coming in): the button shows “armed” and the song comes in on the FM-1's next bar (from the nearest bar, or in a loop at the loop's place). joins on START: the FM-1's START starts the song only in a whole-bar loop (on bar 2, in the loop's phase). stops with the FM-1: its STOP stops the song. bar starts here: press on a bar's first beat (kept per song). sync: keeps the beats together by the FM-1's MIDI clock (GLO > MIDI 3 > CLOCK OUT). If it sounds early or late, set the latency (ms).\nloop: auto loops of 1/4 to 32 beats (again: off), IN / OUT for your own, ÷2 ×2, reloop, exit. cues: an empty pad keeps the playhead, or the loop that is on; a pad with a point jumps there, one with a loop jumps to the loop's start and loops (with quantize, at the next beat). reloop: before or inside the loop, the song plays on into it; past its end, it jumps back to its start. Shift-click, right-click or a long press deletes it.\nlow cut: cuts below ~300 Hz (leave the kick and bass to the FM-1). Cues, loops and tempo fixes stay in this browser, per song.",
+    dkListTitle: "songs", dkListEmpty: "No songs yet. Add some with “load songs” (pick several at once).",
+    dkListGo: "Load this song into the deck", dkListStop: "Stop the deck first to change the song.", dkListDel: "Remove from the list",
+    dkListTemp: "this session only", dkListDelFail: "storage failed, not removed from the list: ", dkListMem: "This browser cannot store the song (full?). It stays in the list for this session only.",
+    lvxSub_decklist: "The songs loaded stay in this browser. Pick one for the deck.",
+    lvxHelp_decklist: "load songs: every song picked (several at once) goes into this list and is stored in this browser (it is there after the app is closed). With no song in the deck, the first one is loaded.\nPress a row to load that song into the deck (not while it plays or is armed: stop it first). Its tempo and length show once it has been loaded. Cues, loops and tempo fixes stay per song, as before.\n✕ removes it from the list and from this browser (a song playing in the deck plays on until another is loaded). When it cannot be stored (full, a private window), it stays in the list for this session only.",
+    dkTitle: "song deck", dkLoad: "load songs", dkNone: "no song", dkPlay: "play", dkPause: "pause", dkStart: "to start",
     dkFollow: "joins on START", dkFollowTip: "the FM-1's START brings the song in only in a whole-bar loop: on the next bar, in the loop's phase",
     dkStopF: "stops with the FM-1", dkStopFTip: "the FM-1's STOP stops the song", dkArmed: "armed", dkArmIn: "in {n} beats",
     dkStartLoopOnly: "START plays the song only in a whole-bar loop; press play to come in on the next bar",
@@ -9560,6 +9583,8 @@ const store = (() => {
     del: (id) => tx("patches", "readwrite", (os) => os.delete(id)),
     getMeta: (k) => tx("meta", "readonly", (os) => os.get(k)),
     setMeta: (k, v) => tx("meta", "readwrite", (os) => os.put(v, k)),
+    delMeta: (k) => tx("meta", "readwrite", (os) => os.delete(k)),
+    metaKeys: () => tx("meta", "readonly", (os) => os.getAllKeys()),
   };
 })();
 
@@ -11865,6 +11890,7 @@ const DK = { ctx: null, node: null, mix: null, dry: null, wet: null, song: null,
   loop: null, loopIn: null, cues: new Array(DECK.CUES).fill(null), q: true, lowcut: false, mode: DECK.FOLLOW, level: -6, lat: 0,
   sync: true, follow: true, stop: true, armed: null, said: false, sink: "", outs: [], fmOut: false, devWatch: false, ready: null, spk: null, spkAt: 0, lead: 0, syncAt: 0, timer: 0, ui: {},
   built: null, lang: "",   /* the card: built for this connection and language (as LIVE) */
+  list: [], listId: null, listP: null, busy: false, asked: false,   /* the song list, the entry loaded, its first read, a song loading */
   clk: { run: false, n: -1, t: 0, per: 0, seen: 0 } };
 const DK_KEY = "sloop-deck";
 const dkOk = () => !!dev && !!dev.info && dev.info.proto >= 14;
@@ -11989,8 +12015,9 @@ async function dkOutPick() {
   } catch (e) { await dkSink(false); return; }
   dkRender();
 }
-async function dkLoad(file) {
-  if (!file) return;
+async function dkLoad(file, id = null) {
+  if (!file || DK.busy) return;
+  DK.busy = true; dkListState();
   try {
     const ctx = await dkCtx();
     sayK("dkLoading", file.name);
@@ -12011,9 +12038,88 @@ async function dkLoad(file) {
     DK.ratio = 0;                                       /* (the next tick sends the rate) */
     if (!DK.timer) DK.timer = setInterval(dkTick, 50);
     dkTick();
+    DK.listId = id;
+    dkListNote();
     sayK("dkLoaded", `${file.name} · ${s.g.bpm} BPM`);
   } catch (e) { sayK("dkLoadFail", e.message || ""); }
+  DK.busy = false;
   dkRender();
+}
+/* ---- the song list: songs added once, kept in this browser (IndexedDB "meta": "deck-list", each file under
+   "deck-file:<id>"), one picked to load. Without IndexedDB, or when it is full, a song is kept for this session only */
+const DK_LIST = "deck-list", dkFileKey = (id) => `deck-file:${id}`;
+function dkListRead() {
+  return DK.listP || (DK.listP = (async () => {
+    try {
+      const v = await store.getMeta(DK_LIST);
+      if (Array.isArray(v)) DK.list = deckListAdd(v.filter((e) => e && typeof e.id === "string" && typeof e.name === "string"), DK.list);
+      DK.listOk = true;
+      const ids = new Set(DK.list.map((e) => e.id));      /* (files no list entry names: an add cut short; freed) */
+      for (const k of (await store.metaKeys()) || []) if (typeof k === "string" && k.startsWith("deck-file:") && !ids.has(k.slice(10))) store.delMeta(k).catch(() => {});
+    } catch (e) { console.warn(e); if (!DK.listOk) DK.listP = null; }   /* (not read: read again next time; nothing written over it) */
+    dkListRender();
+  })());
+}
+async function dkListStore() {
+  if (!(await store.ok())) return true;
+  if (!DK.listOk) return false;                          /* (the stored list never read: not written over) */
+  try { await store.setMeta(DK_LIST, deckListKept(DK.list)); return true; } catch (e) { console.warn(e); return false; }
+}
+/* the files picked: all added (stored), the first one loaded when the deck has no song */
+async function dkAdd(files) {
+  if (!files.length) return;
+  await dkListRead();
+  const db = await store.ok(), add = [];
+  let mem = false;
+  for (const f of files) {
+    const e = { id: newId(), name: f.name, size: f.size };
+    if (db) {
+      try { await store.setMeta(dkFileKey(e.id), f); } catch (err) { console.warn(err); e.file = f; mem = true; }
+      if (!e.file && !DK.asked && navigator.storage && navigator.storage.persist) { DK.asked = true; navigator.storage.persist().catch(() => {}); }
+    } else e.file = f;
+    add.push(e);
+  }
+  DK.list = deckListAdd(DK.list, add);
+  if (!(await dkListStore())) {                         /* (the list not written: these songs for this session) */
+    mem = true;
+    for (const [k, e] of add.entries()) if (!e.file) {
+      DK.list = deckListSet(DK.list, e.id, { file: files[k] });
+      store.delMeta(dkFileKey(e.id)).catch(() => {});
+    }
+  }
+  dkListRender();
+  if (!DK.song) await dkLoad(files[0], add[0].id);
+  if (mem) sayK("dkListMem");                            /* (after the load's own messages) */
+}
+/* a song of the list into the deck (not while it plays or is armed) */
+async function dkListGo(id) {
+  const e = DK.list.find((x) => x.id === id);
+  if (!e || DK.playing || DK.armed || DK.busy) return;
+  let f = e.file;
+  if (!f) try { f = await store.getMeta(dkFileKey(id)); } catch (err) { f = null; }
+  if (!f) { sayK("dkLoadFail", e.name); return; }
+  if (DK.playing || DK.armed) return;                   /* (started while it was read) */
+  await dkLoad(f.name ? f : new File([f], e.name), id);
+}
+/* one out of the list (the song loaded from it plays on until another is loaded) */
+async function dkListDel(id) {
+  const e = DK.list.find((x) => x.id === id);
+  if (!e) return;
+  const was = DK.list, cur = DK.listId;
+  DK.list = deckListRemove(DK.list, id);
+  if (DK.listId === id) DK.listId = null;
+  dkListRender();
+  if (e.file) return;                                   /* (a session-only song: nothing stored) */
+  if (!(await dkListStore())) { DK.list = was; DK.listId = cur; dkListRender(); sayK("dkListDelFail", e.name); return; }   /* (list first: never a stored entry without its file) */
+  try { await store.delMeta(dkFileKey(id)); } catch (err) { console.warn(err); }   /* (left behind: freed at the next start) */
+}
+/* the loaded song's tempo and length on its entry */
+function dkListNote() {
+  const s = DK.song;
+  if (!s || !DK.listId) return;
+  DK.list = deckListSet(DK.list, DK.listId, { bpm: +s.g.bpm.toFixed(2), dur: s.dur });
+  dkListStore();
+  dkListRender();
 }
 /* the song's position now (seconds), from the player's last report */
 const dkNow = () => {
@@ -12129,7 +12235,7 @@ function dkBeats() {
 function dkSyncStep() {
   const s = DK.song, l = DK.loop;
   if (!DK.sync || !DK.playing || !DK.clk.run || DK.clk.n < 0 || !dkClockFresh()) { if (DK.trim !== 1) DK.trim = 1; return; }
-  if (dkInLoop()) { const n = (l.out - l.in) * s.g.bpm / 60; if (n < 0.99 || Math.abs(n - Math.round(n)) > 0.01) { DK.trim = 1; return; } }
+  if (dkInLoop()) { const n = deckLoopBeats(s.g, l); if (n < 0.99 || Math.abs(n - Math.round(n)) > 0.01) { DK.trim = 1; return; } }
   if (performance.now() - DK.syncAt < 60000 / (dkFmBpm() || s.g.bpm)) return;
   DK.syncAt = performance.now();
   const b = dkBeats(), r = deckSync(b.deck, b.clk);
@@ -12149,13 +12255,13 @@ function dkAlign() {
 function dkArm(join) {
   const s = DK.song, c = DK.clk, ctx = DK.ctx;
   if (!s || !ctx || c.n < 0 || !(c.per > 0)) return false;
-  const now = performance.now(), extra = dkExtra(), l = DK.loop;
+  const now = performance.now(), extra = dkExtra(), l = DK.loop, bar = (DECK.BAR * 60) / s.g.bpm;
   const inLoop = l && l.on && (join || (DK.pos >= l.in - 1e-3 && DK.pos < l.out));
   const lead = (dkLatency() + 0.05) * 1000 / (24 * c.per);
   let B = deckArm(dkClkB(now), lead), pos = 0, frame = 0;
   for (let k = 0; k < 8; k++, B += DECK.BAR) {        /* (too close to now: the bar after) */
     pos = inLoop ? deckJoinPos(s.g, l, B) : deckBarAt(s.g, DK.pos);
-    while (pos >= s.dur && pos - (DECK.BAR * 60) / s.g.bpm >= 0) pos -= (DECK.BAR * 60) / s.g.bpm;   /* (past the end: the bar before) */
+    while (pos >= s.dur && pos - bar >= 0) pos -= bar;   /* (past the end: the bar before) */
     frame = Math.round((dkOutAt(deckBeatMs(c, B)) - extra) * ctx.sampleRate);
     if (frame / ctx.sampleRate >= ctx.currentTime + 0.03) break;
   }
@@ -12218,7 +12324,7 @@ function dkJump(to) {
 function dkAutoLoop(len) {
   const s = DK.song;
   if (!s) return;
-  const l = DK.loop, n = l ? (l.out - l.in) * s.g.bpm / 60 : 0;
+  const l = DK.loop, n = l ? deckLoopBeats(s.g, l) : 0;
   DK.loop = l && l.on && Math.abs(n - len) < 1e-6 ? { ...l, on: false } : deckAutoLoop(s.g, dkNow(), len);
   dkSendLoop(DK.loop.on); dkSongSave(); dkRender();
 }
@@ -12250,7 +12356,7 @@ function dkBpm(v) {
   if (!s || !(v >= 30 && v <= 300)) return;
   s.g = { bpm: Math.round(v * 100) / 100, off: s.g.off % (60 / v), down: s.g.down };
   DK.lead = 0;
-  dkSongSave(); dkRender();
+  dkSongSave(); dkListNote(); dkRender();
 }
 /* the beat you hear now is a beat (the grid moved under it; the downbeat for loops and cues); bar: and a bar starts on it */
 function dkBeatHere(bar) {
@@ -12267,7 +12373,8 @@ function dkBuild() {
   dkPrefs(false);
   const U = DK.ui = {};
   const tg = (key, on, fn) => el("button", { type: "button", class: "tog", "aria-pressed": String(!!on), text: t(key), onclick: fn });
-  U.file = el("input", { type: "file", accept: "audio/*", hidden: true, onchange: (e) => { dkLoad(e.target.files[0]); e.target.value = ""; } });
+  U.file = el("input", { type: "file", accept: "audio/*", multiple: true, hidden: true,
+    onchange: (e) => { const fs = [...e.target.files]; e.target.value = ""; dkAdd(fs); } });
   U.load = el("button", { type: "button", class: "pri", ic: "symbol_audio", text: t("dkLoad"), onclick: () => U.file.click() });
   U.name = el("span", { class: "dkname" });
   U.play = el("button", { type: "button", class: "lvbig lvplay", onclick: () => dkPlay(!DK.playing) });
@@ -12298,9 +12405,7 @@ function dkBuild() {
     const b = el("button", { type: "button", class: "dkcue", style: `--c:${TCOL[k % 4]}`, text: String(k + 1),
       onclick: (e) => dkCue(k, e.shiftKey), oncontextmenu: (e) => { e.preventDefault(); dkCue(k, true); } });
     b.addEventListener("pointerdown", () => { b._held = false; b._t = setTimeout(() => { b._held = true; dkCue(k, true); }, 700); });
-    b.addEventListener("pointerup", () => clearTimeout(b._t));
-    b.addEventListener("pointerleave", () => clearTimeout(b._t));
-    b.addEventListener("pointercancel", () => clearTimeout(b._t));
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, () => clearTimeout(b._t));
     b.addEventListener("click", (e) => { if (b._held) { b._held = false; e.stopImmediatePropagation(); } }, true);
     return b;
   });
@@ -12333,6 +12438,45 @@ function dkBuild() {
   dkRender();
   return card;
 }
+/* the song list's card (below the deck's): a row per song, its tempo and length once it has been loaded */
+function dkListBuild() {
+  const U = DK.ui;
+  U.list = el("ul", { class: "lvpl" });
+  U.listEmpty = el("p", { class: "dim", text: t("dkListEmpty") });
+  U.listStop = el("p", { class: "dim", text: t("dkListStop"), hidden: true });
+  const card = el("div", { class: "card lvcard dklcard" }, el("div", { class: "lvhead" }, el("h2", { text: t("dkListTitle") })), U.listEmpty, U.list, U.listStop);
+  lvxDecorate(card, "decklist");
+  dkListRender();
+  dkListRead();
+  return card;
+}
+function dkListRender() {
+  const U = DK.ui;
+  if (!U.list) return;
+  U.listEmpty.hidden = !!DK.list.length;
+  U.list.replaceChildren(...DK.list.map((e) => {
+    const info = [e.bpm > 0 ? `${e.bpm} BPM` : "", e.dur > 0 ? LVX.clock(e.dur * 1000) : "", e.file ? t("dkListTemp") : ""].filter(Boolean).join(" · ");
+    const go = el("button", { type: "button", class: "lvplgo", onclick: () => dkListGo(e.id) }, el("b", { text: e.name }), el("small", { text: info }));
+    go.dataset.id = e.id;
+    return el("li", {}, go, el("span", { class: "lvplact" },
+      el("button", { type: "button", text: "✕", title: t("dkListDel"), "aria-label": `${t("dkListDel")}: ${e.name}`, onclick: () => dkListDel(e.id) })));
+  }));
+  dkListState();
+}
+/* the rows as the deck is: the loaded one marked; none to load while it plays, is armed or loads */
+function dkListState() {
+  const U = DK.ui;
+  if (!U.list) return;
+  const stop = DK.playing || !!DK.armed;
+  U.list.querySelectorAll(".lvplgo").forEach((b) => {
+    const cur = b.dataset.id === DK.listId;
+    b.disabled = stop || DK.busy;
+    b.title = t(stop ? "dkListStop" : "dkListGo");
+    if (cur) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+    b.parentElement.classList.toggle("cur", cur);
+  });
+  U.listStop.hidden = !(stop && DK.list.length);
+}
 function dkRender() {
   const U = DK.ui, s = DK.song;
   if (!U.play) return;
@@ -12345,7 +12489,7 @@ function dkRender() {
   pr(U.follow, DK.follow); pr(U.stopF, DK.stop); pr(U.sync, DK.sync); pr(U.lowcut, DK.lowcut); pr(U.q, DK.q);
   pr(U.modeF, DK.mode === DECK.FOLLOW); pr(U.modeL, DK.mode === DECK.LEAD);
   if (s && document.activeElement !== U.bpm) U.bpm.value = s.g.bpm.toFixed(2);
-  const l = DK.loop, n = s && l ? (l.out - l.in) * s.g.bpm / 60 : 0;
+  const l = DK.loop, n = s && l ? deckLoopBeats(s.g, l) : 0;
   U.loops.forEach((b, k) => pr(b, l && l.on && Math.abs(n - DECK.LOOPS[k]) < 1e-6));
   pr(U.lops[0], DK.loopIn != null); pr(U.lops[4], l && l.on);
   U.cues.forEach((b, k) => {
@@ -12362,8 +12506,10 @@ function dkRender() {
   /* where the sound goes, and what the FM-1 says about it */
   const sp = DK.spk, parts = [];
   const own = DK.ctx && DK.ctx.setSinkId;
-  parts.push(DK.sink ? `${t("dkOutTo")} ${DK.sink}` : own && DK.fmOut ? `${t("dkOutTo")} ${t("dkOutDefault")}`
-    : t(!DK.ctx ? "dkOutNone" : own ? "dkOutOwn" : "dkOutAuto"));
+  if (DK.sink) parts.push(`${t("dkOutTo")} ${DK.sink}`);
+  else if (own && DK.fmOut) parts.push(`${t("dkOutTo")} ${t("dkOutDefault")}`);
+  else if (!DK.ctx) parts.push(t("dkOutNone"));
+  else parts.push(t(own ? "dkOutOwn" : "dkOutAuto"));
   U.outSel.hidden = !own;                               /* (no setSinkId: Android sends the default output to the USB device) */
   U.sinkBtn.hidden = !!DK.ctx && DK.outs.some((d) => d.label);   /* (the list replaces it once it has names; without them (the permission refused) it asks again) */
   if (dev && dev.info && !dkOk()) parts.push(t("dkNoSpk"));
@@ -12373,6 +12519,7 @@ function dkRender() {
   U.out.textContent = parts.join(" · ");
   U.out.classList.toggle("warn", !!(dev && dev.info && (!dkOk() || (sp && !sp.has))));
   U.clockBtn.hidden = !(DK.sync && LV.fresh && LV.s && LV.s.playing && !dkClockFresh() && dkClockOut() >= 0);
+  dkListState();
   dkRenderPos();
 }
 function dkRenderPos() {
@@ -12422,7 +12569,7 @@ function dkDraw() {
 let dkShown = false;
 function dkShow() {
   if (!dev || !dev.dump) return;
-  if (DK.built !== dev || DK.lang !== lang) { $("dk").replaceChildren(dkBuild()); DK.built = dev; DK.lang = lang; }
+  if (DK.built !== dev || DK.lang !== lang) { $("dk").replaceChildren(dkBuild(), dkListBuild()); DK.built = dev; DK.lang = lang; }
   dkShown = true;
   dkRender();
   lvStart();

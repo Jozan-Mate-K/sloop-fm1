@@ -69,6 +69,7 @@ The 11 black keys are F#3, G#3, A#3, C#4, D#4, F#4, G#4, A#4, C#5, D#5, F#5. The
 
 - **New since 2.8.5: knob macros.** Each track has four macros; each moves up to two sound parameters at once, by an amount up or down (± %, as on ENV DEST and LFO DEST). Set them on **EDIT → MACRO 1–4** (after VOICE 2), play them with **KNOB 1–4 on the visualiser** (where the knobs did nothing). They add to your values and overwrite none; their positions stay when you leave. A corner in the selected track's colour shows whose macros the knobs play, and a 13th visualiser style, **MACROS**, shows them all. They are kept in user presets and in the project; a factory preset, INIT or another engine clears them. See [Knob macros](#knob-macros).
 - **New since 2.8.5: name your user presets on the FM-1.** SAVE → USER → SAVE opens the name: KNOB 1 the position, KNOB 2 the letter (A–Z, 0–9, a blank), KNOB 4 saves, KNOB 3 goes back. A track playing a user preset keeps its name after a power-off (it read *808 BOOM* before). See [Name a user preset](#name-a-preset).
+- **New since 2.8.5: the song deck.** The FM-1 is now also a **USB audio output**: what a computer or phone plays into it comes out of the FM-1, with your music. The editor's new **DECK** page plays your songs into it in time with the FM-1: the BPM and beats found by themselves, the song stretched to the FM-1's tempo (or the FM-1 set to the song's), a start on the FM-1's next bar, loops and 8 hot cues. See [USB audio output](#usb-audio-out) and [DECK](#deck).
 - **A NOTES editor: a piano roll for the synth tracks.** Tap **SEQ** on a synth track for the pattern as a piano roll, and write and edit notes step by step: KNOB 1 the notes (a chord's one by one), KNOB 2 the pitch, KNOB 3 the length, KNOB 4 the force; PRESETS zooms, EDIT deletes. Hold **OCT+** on a step for its **sheet** — SLIDE, NUDGE, FILL, MOVE, COPY, DELETE. See [The step sequencer](#10-the-step-sequencer-steps-nudge-locks-fills).
 - **The same per-step sheet on the DRUMS grid.** Hold **OCT+** on a drum step for RATCHET, NUDGE, FILL, MOVE, COPY, DELETE — the groove, shaped step by step. See [The step sequencer](#10-the-step-sequencer-steps-nudge-locks-fills).
 - **The playing section on the main screen.** The TRACKS screen shows which section — **A to D** — is playing, in its own colour. See [The screens](#15-the-screens).
@@ -1091,6 +1092,14 @@ The first time, the computer sees the FM-1 as a slightly different device (MIDI 
 
 The computer or phone sees each setting as a slightly different device and may set it up again.
 
+<a id="usb-audio-out"></a>**USB audio output: play into the FM-1.** On USB the FM-1 is also an audio **output**, a speaker for the computer, phone or tablet: 44.1 or 48 kHz (as USB RATE offers), 16-bit stereo, class compliant, no driver. Choose it as the output (of the system, or of one app): what plays there comes out of the FM-1, with your music.
+
+- It is added **after the effects and MASTER**: the punch-in effects, the master filter and the MASTER knob do not change it. Set its level on the computer. It is held at the output's limit, so a loud song over a loud mix cannot wrap round into a crackle.
+- **With GLO → [AUDIO CLK](#clk-out-audio) on**, the song goes into the mono channel and the click channel stays a pure click: a Volca or a Pocket Operator still syncs.
+- The FM-1 follows the computer's clock by itself (it resamples the sound to its own 44.1 kHz, 48 kHz too); when the sound stops, or the cable comes out, it fades out (a few ms).
+- **Recording the FM-1 over USB** at the same time: the recording has the song in it too, with USB AUDIO on MASTER or FULL.
+- The editor's [DECK](#deck) page plays songs into it, in time with the FM-1. The first time, the computer sets the FM-1 up again (it reports a new USB version).
+
 ---
 
 ## 23. Your own samples and drum kits
@@ -1165,13 +1174,14 @@ Open it from the [installer page](https://isod89.github.io/sloop-fm1/), the [edi
 
 **As an app, also on Android (2.6).** Open the [online editor](https://isod89.github.io/sloop-fm1/webapp/editor/) or the installer once with internet, then *Install the app* (under Connect, or on the installer page; or Chrome's menu → *Install app* / *Add to Home screen*). From then on the SLOOP app opens the editor without internet, and its link to the installer works offline too (with the firmware it installs). It stays the online site kept by the browser, so it uses the same sound library as the online editor, and it takes each new SLOOP version by itself the next time it opens online. On Android, use the app rather than the downloaded file: Chrome on Android does not allow MIDI in a downloaded file.
 
-**Layout:** the side bar has the pages in three groups — **Track** (LIVE, Sound, Sequencer, Tracks, Song), **Sounds** (Library, Samples, Drum kit, Drum synth), **Device** (Projects, Settings) — and the connection. On top: the page title, the messages, and on the Track pages the **four tracks** (number, sound, engine): click one to select it. With the side bar focused, the arrow keys move between pages.
+**Layout:** the side bar has the pages in three groups — **Track** (LIVE, DECK, Sound, Sequencer, Tracks, Song), **Sounds** (Library, Samples, Drum kit, Drum synth), **Device** (Projects, Settings) — and the connection. On top: the page title, the messages, and on the Track pages the **four tracks** (number, sound, engine): click one to select it. With the side bar focused, the arrow keys move between pages.
 
 **Values:** each value is a tile you **drag up or down like a knob** (Shift: fine), or a bar: click it, then the wheel or the arrow keys (Shift: steps of 10); **double-click** resets it.
 
 | Page | What you do there |
 | --- | --- |
 | **LIVE** (2.7) | the whole FM-1 under your hands for a show, from a computer, a tablet or a phone: see [LIVE](#live) |
+| **DECK** | a song from the computer or phone, played into the FM-1 in time with it: see [DECK](#deck) |
 | **Sound** | every parameter of the selected track, as on the device: a card per button (ENV, LFO, EDIT, VOICE, FX, SEL, ARP), its pages as rows of four coloured values. **Engine** and **Presets** pickers, **Init sound**, **Copy to library**, **Save to file / Load file** (a sound as a file). On an FM6 track, the **FM6** panel: the six operators, **Read from track**, **Send to track** (*Send while editing* to hear every change), **Store in bank** (B1–B27), **Import SysEx** (or drop a .syx), **Store cartridge in bank** (2.5: the ticked voices of a bank into B1… in one write, and as user presets if you choose), **Export SysEx**, **Export bank as SysEx**. **The drum track** (2.7): **DRUMS** — the kit (‹ ›), level, pan, filter, reverb, delay, the INSERT, and the 16 pads: tap one to hear it, its **tune** and **decay** as the DRUMS screen's SOUND page (**all pads as the kit** puts them back) |
 | **Sequencer** | the pattern settings (LEN, DIV, SWG, GATE) and the steps as the device's tiles; the **step list** takes typed note names (*C4 E4 G4*). On the drum track: a **grid** of the 16 sounds × the steps, with the **kit**: choose a **level** (GHOST, SOFT, NORM, HARD) and a **roll** (x1–x4), then click a cell — a hit; click again (same level and roll) — cleared; **Shift+click** — one level louder. Click a step for its **detail**: **Nudge**, **Parameter locks** (+ lock, pick the parameter, set or delete), **Fill** (normal, fill only, no fill). **Reload**, **Clear sequence**. **Length**: − / + or type 1–64. **Grid / Piano roll** and **Export MIDI / Import MIDI**: see below |
 | **Tracks** | the four channel strips: level, pan, mute, select; SOLO and REC shown as on the device |
@@ -1243,6 +1253,43 @@ K O L P** play (the drums: the 16 pads) · **Shift** + those keys: the first 16 
 
 The mixer and the keys also work with an FM-1 on SLOOP 2.6; the transport, sections, fills and effects need 2.7. If the keys stay silent,
 the page says why: GLO > SYSTEM > IN = CLOCK (no notes), or a track with no channel while OTHER is OFF.
+
+<a id="deck"></a>**DECK.** The editor's **DECK** page (next to LIVE) plays a song (MP3, WAV, AAC…) into the FM-1's
+[USB audio output](#usb-audio-out), in time with the FM-1: a track to jam over, or a set that runs into your loops. It needs the
+FM-1 connected. The song comes out of the FM-1 after its effects and MASTER: no FM-1 effect touches it. On a firmware without the
+USB audio output the page says *this FM-1 firmware has no USB audio output*.
+
+- **Songs**: **load songs** takes one file or many at once. They go into the **songs** list and stay in this browser, also after
+  the app is closed; with no song in the deck, the first one loads. Press a row to load it into the deck (not while the deck plays
+  or is armed: stop it first); its tempo and length show once it has been loaded. **✕** removes it from the list and the browser
+  (a song playing plays on until another is loaded). If the browser cannot store it (full, a private window), it stays for this
+  session only.
+- **Tempo and beats**: found by themselves when the song loads. If they are off: **÷2** / **×2**, type the BPM, or press
+  **beat here** on a beat. **bar starts here**, pressed on a bar's first beat: the bar lines and the armed start count bars from it.
+- **tempo**: **to the FM-1** plays the song at the FM-1's BPM, the pitch kept (the page shows the change in %; a big one sounds
+  rough). **to the song** sets the FM-1's BPM to the song's.
+- **sync** keeps the beats together by the FM-1's MIDI clock: GLO > MIDI 3 > **CLOCK OUT**. When the FM-1 plays and no clock comes,
+  the page offers **turn the FM-1's CLOCK OUT on**.
+- **play** while the FM-1 plays (sync on, its clock coming in): the button shows **armed** (*in n beats*) and the song comes in on
+  the FM-1's next bar, from the nearest bar, or in a loop at the loop's place. **to start** goes back to the beginning.
+- **joins on START**: the FM-1's START brings the song in, only in a whole-bar loop (on the next bar, in the loop's phase).
+  **stops with the FM-1**: its STOP stops the song.
+- **latency** (ms, −200 … 200): if the song sounds early or late against the FM-1. **level** (−30 … 0 dB). **low cut**: cuts below
+  ~300 Hz, so the kick and the bass stay the FM-1's. **quantize**: loop points, cue jumps and seeks land on the beat.
+- **loop**: auto loops of **1/4 to 32 beats** (the same again: off), **IN** / **OUT** for your own, **÷2 ×2**, **reloop** (before or
+  inside the loop, the song plays on into it; past its end, it jumps back to its start), **exit**.
+- **cues**: 8 pads. An empty pad keeps the playhead, or the loop that is on. A pad with a point jumps there; one with a loop jumps to
+  the loop's start and loops (with quantize, on the next beat). **Shift-click**, **right-click** or a **long press** deletes it.
+- **The waveform**: the whole song with its bar lines; click or tap it to go there.
+- **Output**: on a computer the page finds the FM-1's output by its name (the browser may ask once for the microphone, only to read
+  the names) and keeps the one you pick in the list; **find the FM-1's output** looks again. On Android there is no list: the
+  phone's own output goes to the FM-1 over USB.
+- **Status**: *the FM-1 receives: 48 kHz, 12 ms buffered* while the sound reaches it; *the FM-1 is open and waits for sound*, or
+  *nothing reaches the FM-1*.
+
+Cues, loops, tempo fixes and the bar's start stay in this browser, per song; the deck's settings (sync, quantize, level, latency…)
+stay too. The deck works in
+Chrome or Edge on a computer (the output list needs them), and in Chrome or the SLOOP app on Android.
 
 <a id="your-theme"></a>**Your theme (2.7).** The editor's **Theme** page makes the FM-1's screen your own, with or without the FM-1 connected:
 
@@ -1395,6 +1442,7 @@ If the official firmware comes up with odd settings or a scrambled display, it i
 | your sounds | SAVE → USER · PRESETS (after the factory sounds) |
 | MIDI out / clock / clock only | GLO → SYSTEM: MIDI · SYNC · IN |
 | audio sync click (Volca / PO / LSDJ) | GLO → AUDIO CLK: ACLK (2.8.4) |
+| a song from the computer, in time with the FM-1 | the editor's [DECK](#deck) page, over the [USB audio output](#usb-audio-out) |
 | each track's MIDI channel | GLO → MIDI (CH1 CH2 CH3 CH4) |
 | MIDI in / out, the other channels, the bend | GLO → MIDI 2 (IN OTHER OUT BEND) |
 | a vinyl / tape / rain bed under the mix | GLO → TEXTURE (2.6) |
