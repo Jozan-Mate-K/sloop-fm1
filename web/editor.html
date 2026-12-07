@@ -606,6 +606,21 @@
   .dkcard .dkcue.loop { border-left: 6px double var(--c); background-clip: padding-box; }   /* (a pad holding a loop) */
   .dkcard .dkcue .ic { margin-right: 4px; }
   .dkcard .dkout { margin: 0; }
+  .dkfxcard > .lvgrp { margin-top: 10px; }
+  .dkfxcard .dkfxsel { max-width: 100%; }
+  .dkfxcard .dkfxpad { position: relative; width: min(100%, 360px); aspect-ratio: 1; margin-top: 10px; border-radius: 8px;
+    background: var(--s2) linear-gradient(var(--s3), var(--s3)) 50% 0 / 1px 100% no-repeat;
+    box-shadow: inset 0 0 0 1px var(--s3); touch-action: none; user-select: none; cursor: crosshair; overflow: hidden; }
+  .dkfxcard .dkfxpad::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--s3); }
+  .dkfxcard .dkfxpad:focus-visible { outline: 2px solid var(--trk); outline-offset: 2px; }
+  .dkfxcard .dkfxdot { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%;
+    border: 2px solid var(--dim); pointer-events: none; transition: background-color .08s, border-color .08s; }
+  .dkfxcard .dkfxpad.on { box-shadow: inset 0 0 0 2px var(--trk); }
+  .dkfxcard .dkfxpad.on .dkfxdot { background: var(--trk); border-color: var(--fg); }
+  .dkfxcard .dkfxxy { color: var(--fg); }
+  .dkfxcard .dkfxmap { min-width: 44px; background: var(--s2); color: var(--dim); }
+  .dkfxcard .dkfxmap[aria-pressed="true"] { background: var(--trk); color: #000; }
+  .dkfxcard .dkfxmap small { margin-left: 4px; opacity: .75; }
   .dkcard .dkoutsel { max-width: 100%; }
   .dkcard .dkout.warn { color: var(--t3); }
   .lvgrp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -4629,7 +4644,8 @@ function fm1Ports(access) {
    g = { bpm, off, down? }: beat 0 at off, the first beat found; down: a downbeat (seconds) */
 const DECK = { LO: 60, HI: 200, FOLD_LO: 70, FOLD_HI: 180, MAX_S: 180, LOOPS: [0.25, 0.5, 1, 2, 4, 8, 16, 32], CUES: 8,
   LOWCUT: 300, TRIM: 0.005, RESEEK: 0.25, GAIN: 0.1, FOLLOW: 0, LEAD: 1, BPM_MIN: 40, BPM_MAX: 240,
-  BAR: 4 };   /* beats a bar: the FM-1 sends no time signature, 4/4 is assumed */
+  BAR: 4,   /* beats a bar: the FM-1 sends no time signature, 4/4 is assumed */
+  FX_MAP: 6 };   /* the FX pad's program map keys */
 
 /* the tempo: the onset curve's (chopNovelty) autocorrelation, scored as a comb (1, 2 and 4 beats) from DECK.LO to HI BPM,
    a mild preference for ~120 (a song at 87 BPM also has a strong 174), then folded into FOLD_LO..FOLD_HI */
@@ -4852,6 +4868,401 @@ class DeckWsola {
   }
   get playPos() { return this.at + Math.min(this.k, this.H); }
 }
+/* the deck's effect pad (the AudioWorklet runs this class's source too): the 50 programs of the first KAOSS PAD. set() takes
+   any of { p: 1..50, x, y: 0..1 (the pad, left to right, bottom to top), on: touched or held, bpm }; process() works in
+   place. An insert program fades in and out (10 ms) and, off, gives the sound back untouched; a delay / reverb program
+   gates what goes in: the tail rings on (the dry passes, through the program's own insert part if it has one). Every program is a chain of a few blocks set per 32
+   samples from the pad: ring, drive, one filter stage, an amp stage (pan, tremolo), the insert mix, then a delay and a
+   reverb fed by a send */
+class DeckFx {
+  static PROGS = `LOW PASS FILTER|FREQ|DI/FX BALANCE, RESONANCE|Rub slowly
+LOW PASS FILTER|FREQ|RESONANCE|Rub slowly
+WAH FILTER|FREQ|DI/FX BALANCE, LFO DEPTH|Rub slowly
+DIST+VOICE FILTER|FREQ|DIST GAIN|Rub fast with beat
+DIST+L.P FILTER|FREQ|DIST GAIN|Rub fast with beat
+DIST+L.P FILTER|FREQ|RESONANCE|Good for voice (Mic)
+PAN+FILTER|PAN|FREQ|Rub (1.1 <-> 9.9)
+DIST+FILTER|FREQ|FX BALANCE, DIST GAIN|Rub fast with beat
+ISOLATOR TYPE FILTER|FREQ|NO ASSIGN|For "Bass Cut"
+DISTORTION|GAIN|LEVEL|For "HOLD" use
+PHASER|FREQ (MANUAL)|DI/FX BALANCE, RESONANCE|Rub slowly
+PHASER|LFO SPEED|FREQ (MANUAL)|Rub slowly
+LFO WAH|LFO SPEED|FX BALANCE|Rub fast with beat
+STEP PHASER|LFO SPEED|MOD STEP|Rub slowly
+DIST+PHASER|LFO SPEED|DIST GAIN|Rub slowly
+MANUAL FLANGER|DELAY TIME|RESONANCE|Rub very slowly (L <-> R)
+MANUAL FLANGER|DELAY TIME|RESONANCE|Rub very slowly (L <-> R)
+PITCH SHIFT|Lch PITCH|Rch PITCH|Rub
+TREMOLO|LFO SPEED|LFO DEPTH|Rub
+STEP PHASER|LFO SPEED|RESONANCE|Rub slowly
+TAPE ECHO|TIME|FX LEVEL, FEEDBACK|Rub (Bottom <-> Top)
+DELAY|TIME|FX LEVEL|Tap with snare drum
+DELAY|TIME|FX LEVEL, FEEDBACK|Rub
+STEREO TAPE ECHO|TIME|FREQ|Rub or tap
+MEDIUM DELAY|FEEDBACK|FX LEVEL|Rub fast
+LONG DELAY|FEEDBACK|FX LEVEL|Rub fast
+X DELAY|FEEDBACK|FX LEVEL|Rub or tap
+TALK FILTER+DELAY|FILTER FREQ|DELAY LEVEL|Rub with beat
+DIST+FILTER+DELAY|FREQ|DELAY LEVEL|Rub with beat
+DELAY+FILTER FOR DUB|TIME|FREQ|Rub or tap
+REVERB (HALL)|LOW CUT|FX LEVEL|Tap with snare drum
+GATE REVERB (HALL)|LOW CUT|FX LEVEL|Tap with snare drum
+REVERB (PLATE)|LOW CUT|FX LEVEL|Tap with snare drum
+GATE REVERB (ROOM)|LOW CUT|FX LEVEL|Tap with snare drum
+DELAY+REVERB|DELAY LEVEL|REVERB LEVEL|For "HOLD" use
+DELAY+REVERB|DELAY TIME|FX LEVEL|For "HOLD" use
+TALK FILTER+REVERB|FILTER FREQ|FX LEVEL|Rub fast with beat
+DIST+FILTER+REVERB|FILTER FREQ|REV LEVEL+RESONANCE|Tap with snare drum
+REVERB+PAN|PAN|FX LEVEL|Rub for panning
+REVERB|REVERB TIME|FX LEVEL|For "HOLD" use
+STEP MODULATION|MOD DEPTH|FX LEVEL|Rub slowly
+RING MOD+FILTER|RING FREQ|FILTER FREQ|Tap at random
+RING+TALK MOD|MOD SPEED|RING FREQ|As you like
+SPECIAL ECHO|TIME|FX LEVEL|Rub at random
+RING+DELAY|TIME|RING+DELAY BALANCE|Rub at random
+DELAY+TREMOLO|TIME+LFO SPEED|DLY+TREM X-FADE|Rub in circle
+3D PAN|PAN (L/R)|NEAR/FAR|Rub for panning
+VIBRATE|SPEED+DEPTH|FX BALANCE|Rub (Bottom <-> Top)
+STEP FLANGER|FREQ (MANUAL)|FEEDBACK|Rub slowly
+STEP PHASER|LFO SPEED|FX LEVEL|Rub slowly`.split("\n").map((s, i) => {
+    const [name, x, y, hint] = s.split("|");
+    return { name, x, y, hint, tail: (i >= 20 && i <= 39) || (i >= 43 && i <= 45) };
+  });
+  static DIV = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];         /* delay TIME on X: 8 zones, in beats (1/16 .. 1 bar) */
+  static VOW = [300, 870, 2240, 570, 840, 2410, 730, 1090, 2440, 530, 1840, 2480, 270, 2290, 3010];   /* U O A E I: F1-F3 */
+  static COMB = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];   /* Freeverb's, at 44.1 kHz (R: +23) */
+  static AP = [556, 441, 341, 225];
+  static sat(v) { return v <= -3 ? -1 : v >= 3 ? 1 : (v * (27 + v * v)) / (27 + 9 * v * v); }   /* tanh, near enough */
+  constructor(sr) {
+    this.sr = sr;
+    let n = 1;
+    while (n < sr * 3.2) n <<= 1;
+    this.dL = new Float32Array(n); this.dR = new Float32Array(n);   /* the delay: over 3 s */
+    this.dMax = n - Math.ceil(sr * 0.01) - 8;
+    let m = 1;
+    while (m < sr * 0.1) m <<= 1;
+    this.sL = new Float32Array(m); this.sR = new Float32Array(m);   /* flanger / vibrato / pitch / reflections: 0.1 s */
+    this.W = Math.round(sr * 0.04);                                  /* the pitch shifter's window */
+    const k = sr / 44100;
+    this.cb = []; this.ab = [];
+    for (let j = 0; j < 16; j++) this.cb.push(new Float32Array(Math.ceil(1700 * 1.6 * k) + 2));
+    for (let j = 0; j < 8; j++) this.ab.push(new Float32Array(Math.ceil(600 * 1.6 * k) + 2));
+    this.cl = new Int32Array(16); this.cx = new Int32Array(16); this.cs = new Float64Array(16);
+    this.al = new Int32Array(8); this.ax = new Int32Array(8);
+    this.C = new Float64Array(40); this.S = new Float64Array(80);  /* 10 state-variable filters (coefficients; L, R states) */
+    this.P = new Float64Array(14);                                  /* the phaser: 6 allpasses and the feedback, L and R */
+    this.pd = new Float64Array(2);                                  /* the pitch shifter's delays */
+    this.p = 1; this.x = this.y = this.sx = this.sy = 0.5; this.on = false; this.bpm = 120;
+    this.g = 0; this.idle = true; this.b = 0; this.h = 0;
+    this.config(); this.clear();
+  }
+  set(o) {
+    const p = Math.round(+o.p);
+    if (p >= 1 && p <= 50 && p !== (this.np || this.p)) {
+      if (this.idle) { this.p = p; this.config(); this.clear(); this.g = 0; this.np = 0; }
+      else { if (!this.np) this.xf = 1; this.np = p; }   /* (sounding: process() fades it to the dry sound first) */
+    }
+    if (o.x != null) this.x = Math.min(1, Math.max(0, +o.x || 0));
+    if (o.y != null) this.y = Math.min(1, Math.max(0, +o.y || 0));
+    if (o.on != null) this.on = !!o.on;
+    if (o.bpm > 0) this.bpm = Math.min(400, Math.max(20, +o.bpm));
+  }
+  busy() { return this.on || !this.idle; }
+  /* the reverb's sizes: hall, plate (dense, bright), room */
+  config() {
+    const p = this.p, k = this.sr / 44100;
+    this.tail = DeckFx.PROGS[p - 1].tail;
+    const sz = p === 34 || p === 38 ? 0.55 : p === 33 || p === 37 || p === 39 ? 0.85 : 1.5;
+    this.apf = sz === 0.85 ? 0.62 : 0.5;
+    for (let j = 0; j < 16; j++) this.cl[j] = Math.max(2, Math.round((DeckFx.COMB[j & 7] + (j >> 3) * 23) * sz * k));
+    for (let j = 0; j < 8; j++) this.al[j] = Math.max(2, Math.round((DeckFx.AP[j & 3] + (j >> 2) * 23) * Math.min(1, sz) * k));
+    this.rspan = this.cl[15] * 4;
+    this.np = 0; this.xf = 1; this.tL = new Float32Array(32); this.tR = new Float32Array(32);   /* a program change while it sounds */
+  }
+  clear() {
+    this.dL.fill(0); this.dR.fill(0); this.sL.fill(0); this.sR.fill(0);
+    for (const b of this.cb) b.fill(0);
+    for (const b of this.ab) b.fill(0);
+    this.cx.fill(0); this.cs.fill(0); this.ax.fill(0); this.S.fill(0); this.P.fill(0);
+    this.pd[0] = this.pd[1] = this.W / 2;
+    this.w = 0; this.sw = 0; this.dc = -1; this.fd = -1; this.lpl = this.lpr = 0;
+    this.lf = 0; this.wl = 0; this.st = 0; this.sv = 0; this.rs = 0x2545f491; this.rv = 0.5;
+    this.oc = 1; this.os = 0; this.ga = this.gb = -1; this.env = 0; this.hold = 0; this.gg = 0; this.q = 0;
+  }
+  /* coefficients of state-variable filter s (TPT): cutoff f, damping k (2: no resonance .. 0.15: Q 6.7) */
+  cf(s, f, k) {
+    const g = Math.tan((Math.PI * Math.min(Math.max(f, 10), this.sr * 0.45)) / this.sr), a1 = 1 / (1 + g * (g + k)), C = this.C;
+    C[s * 4] = a1; C[s * 4 + 1] = g * a1; C[s * 4 + 2] = g * g * a1; C[s * 4 + 3] = k;
+  }
+  /* returns the low pass; this.b the band pass (its peak: 1/k), this.h the high pass */
+  svf(s, ch, v) {
+    const C = this.C, S = this.S, c = s * 4, z = s * 4 + ch * 2, i1 = S[z], i2 = S[z + 1];
+    const v3 = v - i2, v1 = C[c] * i1 + C[c + 1] * v3, v2 = i2 + C[c + 1] * i1 + C[c + 2] * v3;
+    S[z] = 2 * v1 - i1; S[z + 1] = 2 * v2 - i2;
+    this.b = v1; this.h = v - C[c + 3] * v1 - v2;
+    return v2;
+  }
+  tap(b, p) { const i = Math.floor(p), f = p - i, m = b.length - 1, a = b[i & m]; return a + f * (b[(i + 1) & m] - a); }
+  talk(ch, v) {
+    this.svf(2, ch, v); let o = this.b * this.t0;
+    this.svf(3, ch, v); o += this.b * this.t1;
+    this.svf(4, ch, v); return o + this.b * this.t2;
+  }
+  phase(ch, v) {
+    const P = this.P, a = this.pa, z = ch * 7;
+    let u = v + P[z + 6] * this.pfb;
+    for (let k = 0; k < 6; k++) { const o = a * u + P[z + k]; P[z + k] = u - a * o; u = o; }
+    P[z + 6] = DeckFx.sat(u);
+    return u;
+  }
+  /* two taps sliding through a 40 ms window, crossfaded (triangles summing to 1); at unison, one tap */
+  shift(ch, b, ratio) {
+    const W = this.W;
+    let d = this.pd[ch];
+    if (ratio === 1) d += Math.max(-0.02, Math.min(0.02, W / 2 - d));
+    else { d += 1 - ratio; if (d < 0) d += W; else if (d >= W) d -= W; }
+    this.pd[ch] = d;
+    const d2 = d < W / 2 ? d + W / 2 : d - W / 2, w1 = 1 - Math.abs((2 * d) / W - 1);
+    return w1 * this.tap(b, this.sw - 2 - d) + (1 - w1) * this.tap(b, this.sw - 2 - d2);
+  }
+  /* the delay TIME zones of X (or n beats): longer than the line, halved until it fits */
+  sync(x, n) {
+    let d = ((n != null ? n : DeckFx.DIV[Math.min(7, Math.floor(x * 8))]) * 60 * this.sr) / this.bpm;
+    while (d > this.dMax) d *= 0.5;
+    return d;
+  }
+  lfo(hz, n) { this.lf = (this.lf + (hz * n) / this.sr) % 1; return this.lf; }
+  /* the step clock: 1/16 notes (times mul); the step 0..15, a new random value each step */
+  step(mul, n) {
+    const len = ((15 * this.sr) / this.bpm) * mul;
+    this.st += n;
+    while (this.st >= len) {
+      this.st -= len; this.sv = (this.sv + 1) & 15;
+      let r = this.rs; r ^= r << 13; r ^= r >>> 17; r ^= r << 5; this.rs = r; this.rv = (r >>> 0) / 4294967296;
+    }
+    return this.sv < 8 ? this.sv / 8 : (16 - this.sv) / 8;   /* a stepped triangle, 0..1 over 16 steps */
+  }
+  static F(v) { return 40 * Math.pow(400, v); }                 /* filter FREQ: 40 Hz .. 16 kHz */
+  static K(r) { return 1.4 - 1.25 * r; }                         /* RESONANCE to the filter's damping */
+  static HZ(v) { return 0.1 * Math.pow(120, v); }                /* LFO SPEED: 0.1 .. 12 Hz */
+  static MUL = [4, 2, 1, 0.5];                                   /* STEP LFO SPEED: a step per 1/4 .. 1/32 */
+  lp(f, k) { this.fm = 1; this.cf(0, f, k); this.fg = 1 / (1 + (1.4 - k) * 0.6); }
+  bp(f, k, gain) { this.fm = 2; this.cf(0, f, k); this.fg = k * gain; }
+  drive(d) { this.dv = d; this.mk = Math.max(0.35, 1 / Math.sqrt(d)); }
+  ph(f, fb) { this.fm = 5; const t = Math.tan((Math.PI * Math.min(f, this.sr * 0.45)) / this.sr); this.pa = (t - 1) / (t + 1); this.pfb = fb; }
+  fl(ms, fb, dry, wet) { this.fm = 6; this.fdt = Math.max(2, (ms * this.sr) / 1000); this.ffb = fb; this.fdy = dry; this.fwt = wet; }
+  pan(v, lv) { this.gat = lv * Math.SQRT2 * Math.cos((v * Math.PI) / 2); this.gbt = lv * Math.SQRT2 * Math.sin((v * Math.PI) / 2); }
+  vowel(v) {
+    const V = DeckFx.VOW, t = Math.min(3.999, Math.max(0, v * 4)), i = Math.floor(t), f = t - i, k = 0.25;
+    this.fm = 4;
+    for (let j = 0; j < 3; j++) this.cf(2 + j, V[i * 3 + j] + f * (V[i * 3 + 3 + j] - V[i * 3 + j]), k);
+    this.t0 = 2 * k; this.t1 = 1.6 * k; this.t2 = 1 * k;
+  }
+  dly(d, fb, lv, cut) { this.dn = true; this.dt = d; this.fb = fb; this.dlv = lv; this.dlp = 1 - Math.exp((-2 * Math.PI * cut) / this.sr); }
+  rev(fb, dm, lv) { this.rn = true; this.rfb = fb; this.rdm = dm; this.rl = lv; }
+  lowcut(v) { this.rlc = true; this.cf(6, 20 * Math.pow(100, v), 1.4); }
+  wow(wd, hz, n) { this.tape = true; this.wd = wd * this.sr; this.wl = (this.wl + (hz * n) / this.sr) % 1; }
+  /* the pad to this chunk's blocks ([-Y,+Y]: lo sweeps the first parameter on the lower half, hi the second on the upper) */
+  prep(n) {
+    const D = DeckFx, p = this.p, x = this.sx, y = this.sy, sr = this.sr, lo = Math.min(1, y * 2), hi = Math.max(0, y * 2 - 1), F = D.F, K = D.K;
+    this.rf = 0; this.dv = 0; this.mk = 1; this.fm = 0; this.fg = 1; this.mx = 1; this.am = 0; this.er = 0; this.gat = this.gbt = 1;
+    this.dn = false; this.dt = 0; this.d2 = 1; this.fb = 0; this.ds = 1; this.dlv = 0; this.dlp = 1; this.wd = 0; this.tape = false;
+    this.pp = false; this.dbp = 0; this.sd = true; this.rn = false; this.rfb = 0.88; this.rdm = 0.3; this.rl = 0; this.rlc = false;
+    this.gate = false; this.rdl = 0;
+    switch (p) {
+      case 1: this.lp(F(x), K(hi)); this.mx = lo; break;
+      case 2: this.lp(F(x), K(y)); break;
+      case 3: this.bp(250 * Math.pow(16, x) * Math.pow(2, hi * 2 * Math.sin(2 * Math.PI * this.lfo(this.bpm / 60, n))), 0.3, 1.5); this.mx = lo; break;
+      case 4: this.drive(Math.pow(40, y)); this.bp(200 * Math.pow(20, x), 0.5, 1.6); break;
+      case 5: this.drive(Math.pow(40, y)); this.lp(F(x), K(0.4)); break;
+      case 6: this.drive(6); this.lp(F(x), K(y)); break;
+      case 7: this.am = 2; this.pan(x, 1); this.lp(F(y), 1); break;
+      case 8: this.drive(2 * Math.pow(20, hi)); this.lp(F(x), K(0.5)); this.mx = lo; break;
+      case 9: this.fm = 3; this.cf(0, 20 * Math.pow(75, x), 0.765); this.cf(1, 20 * Math.pow(75, x), 1.848); break;
+      case 10: this.drive(2 * Math.pow(30, x)); this.am = 1; this.gat = this.gbt = y * 1.25; break;
+      case 11: this.ph(100 * Math.pow(80, x), hi * 0.85); this.mx = lo; break;
+      case 12: this.ph(150 * Math.pow(30, y) * Math.pow(2, 1.5 * Math.sin(2 * Math.PI * this.lfo(D.HZ(x), n))), 0.5); break;
+      case 13: this.bp(700 * Math.pow(2, 1.7 * Math.sin(2 * Math.PI * this.lfo(D.HZ(x), n))), 0.3, 1.5); this.mx = y; break;
+      case 14: this.ph(200 * Math.pow(2, this.step(D.MUL[Math.min(3, Math.floor(x * 4))], n) * y * 5), 0.6); break;
+      case 15: this.drive(Math.pow(30, y)); this.ph(700 * Math.pow(2, 1.5 * Math.sin(2 * Math.PI * this.lfo(D.HZ(x), n))), 0.5); break;
+      case 16: this.fl(0.25 * Math.pow(40, x), y * 0.92, 0.7, 0.7); break;
+      case 17: this.fl(0.25 * Math.pow(40, x), -y * 0.92, 0.7, -0.7); break;   /* (the wet inverted: the notches between 16's, the lows thinned) */
+      case 18: this.fm = 7; this.prL = Math.abs(x - 0.5) < 0.02 ? 1 : Math.pow(2, (x - 0.5) * 2); this.prR = Math.abs(y - 0.5) < 0.02 ? 1 : Math.pow(2, (y - 0.5) * 2); break;
+      case 19: this.am = 1; this.gat = this.gbt = 1 - y * (0.5 - 0.5 * Math.cos(2 * Math.PI * this.lfo(0.3 * Math.pow(50, x), n))); break;
+      case 20: this.ph(200 * Math.pow(2, this.step(D.MUL[Math.min(3, Math.floor(x * 4))], n) * 5), y * 0.9); break;
+      case 21: this.dly(this.sync(x), 0.2 + hi * 0.75, lo, 3500); this.wow(0.0015, 0.7, n); break;
+      case 22: this.dly(this.sync(x), 0.35, y, 12000); break;
+      case 23: this.dly(this.sync(x), 0.15 + hi * 0.75, lo, 10000); break;
+      case 24: this.dly(this.sync(x), 0.55, 0.85, 300 * Math.pow(40, y)); this.d2 = 0.75; this.wow(0.0012, 0.5, n); break;
+      case 25: this.dly(this.sync(0, 0.75), x * 0.9, y, 9000); break;
+      case 26: this.dly(this.sync(0, 2), x * 0.9, y, 9000); break;
+      case 27: this.dly(this.sync(0, 0.5), x * 0.9, y, 9000); this.pp = true; break;
+      case 28: this.vowel(x); this.dly(this.sync(0, 0.75), 0.45, y, 8000); this.sd = false; break;
+      case 29: this.drive(8); this.lp(F(x), K(0.4)); this.dly(this.sync(0, 0.75), 0.45, y, 8000); this.sd = false; break;
+      case 30: this.dly(this.sync(x), 0.72, 0.9, 8000); this.tape = true; this.dbp = 0.9; this.cf(5, 150 * Math.pow(30, y), 0.9); break;
+      case 31: this.rev(0.88, 0.3, y); this.lowcut(x); break;
+      case 32: this.rev(0.9, 0.3, y * 1.2); this.lowcut(x); this.gate = true; break;
+      case 33: this.rev(0.87, 0.1, y); this.lowcut(x); break;
+      case 34: this.rev(0.86, 0.25, y * 1.2); this.lowcut(x); this.gate = true; break;
+      case 35: this.dly(this.sync(0, 0.75), 0.4, x, 8000); this.rev(0.86, 0.3, y); this.rdl = 0.5; break;
+      case 36: this.dly(this.sync(x), 0.4, y * 0.8, 8000); this.rev(0.86, 0.3, y * 0.6); this.rdl = 0.5; break;
+      case 37: this.vowel(x); this.mx = y; this.rev(0.86, 0.2, y * 0.8); this.sd = false; break;
+      case 38: this.drive(6); this.lp(F(x), K(y * 0.8)); this.rev(0.84, 0.25, y); this.sd = false; break;
+      case 39: this.am = 2; this.pan(x, 1); this.rev(0.87, 0.15, y); break;
+      case 40: this.rev(0.7 + x * 0.25, 0.25, y); break;
+      case 41: this.step(1, n); this.lp(900 * Math.pow(2, (this.rv - 0.5) * x * 6), K(0.7)); this.mx = y; break;
+      case 42: this.rf = 40 * Math.pow(60, x); this.lp(F(y), K(0.3)); break;
+      case 43: { this.rf = 40 * Math.pow(60, y); const t = this.lfo(0.2 * Math.pow(40, x), n); this.vowel(t < 0.5 ? t * 2 : 2 - t * 2); break; }
+      case 44: this.dly(this.sync(x), 0.68, y, 9000); this.wow(0.004, 1.1, n); this.dbp = 1; this.cf(5, 1200, 1); break;
+      case 45: this.rf = 300; this.mx = 1 - y; this.dly(this.sync(x), 0.5, y, 9000); this.sd = false; break;
+      case 46: {                                                   /* the tremolo: a cycle per delay time */
+        const d = this.sync(x);
+        this.am = 1; this.gat = this.gbt = 0.5 + 0.5 * Math.cos(2 * Math.PI * this.lfo(sr / d, n));
+        this.mx = y; this.dly(d, 0.45, 0.9, 9000); this.ds = 1 - y;
+        break;
+      }
+      case 47: this.am = 2; this.pan(x, 1 - 0.6 * y); this.lp(16000 * Math.pow(1.5 / 16, y), 1.4); this.er = 0.1 + 0.4 * y; break;
+      case 48: { const dep = 0.3 + 2.7 * x; this.fl(0.5 + dep * (1 + Math.sin(2 * Math.PI * this.lfo(1.5 * Math.pow(6, x), n))), 0, 0, 1); this.mx = y; break; }
+      case 49: this.fl(0.3 * Math.pow(25, x) * (1 + 2 * this.step(1, n)), y * 0.9, 0.7, 0.7); break;
+      case 50: this.ph(200 * Math.pow(2, this.step(D.MUL[Math.min(3, Math.floor(x * 4))], n) * 5), 0.6); this.mx = y; break;
+    }
+    if (this.ga < 0) { this.ga = this.gat; this.gb = this.gbt; }   /* (a fresh start: no ramp in) */
+    if (this.fm === 6 && this.fd < 0) this.fd = this.fdt;
+    if (this.dn) {
+      if (this.wd) this.dt += this.wd * (Math.sin(2 * Math.PI * this.wl) + 0.3 * Math.sin(2 * Math.PI * ((this.wl * 4.3) % 1)));
+      if (this.dc < 0) this.dc = this.dt;
+    }
+    this.span = (this.dn ? Math.max(this.dc, this.dt) * Math.max(1, this.d2) + sr * 0.05 : 0) + (this.rn ? this.rspan : 0);
+  }
+  run(L, R, a, b) {
+    const n = b - a, sr = this.sr, k = 1 - Math.exp(-n / (0.02 * sr));
+    this.sx += (this.x - this.sx) * k; this.sy += (this.y - this.sy) * k;
+    this.prep(n);
+    const sat = DeckFx.sat, fm = this.fm, mx = this.mx, am = this.am, dv = this.dv, mk = this.mk, fg = this.fg, er = this.er;
+    const sL = this.sL, sR = this.sR, sm = sL.length - 1, tail = this.tail, dn = this.dn, rn = this.rn;
+    const gt = this.on ? 1 : 0, gs = 1 / (0.01 * sr), ring = this.rf > 0, rc = Math.cos((2 * Math.PI * this.rf) / sr), rs = Math.sin((2 * Math.PI * this.rf) / sr);
+    let g = this.g, ga = this.ga, gb = this.gb, oc = this.oc, os = this.os, sw = this.sw, fd = this.fd, pk = 0;
+    const dga = (this.gat - ga) / n, dgb = (this.gbt - gb) / n, dfd = fm === 6 ? (this.fdt - fd) / n : 0;
+    /* the delay, the reverb */
+    const dL = this.dL, dR = this.dR, dm = dL.length - 1, dt = this.dt, d2 = this.d2, fb = this.fb, ds = this.ds, dlv = this.dlv, dlp = this.dlp;
+    const dgl = 1 - Math.exp(-1 / (0.12 * sr)), tape = this.tape, pp = this.pp, dbp = this.dbp, sd = this.sd;
+    let w = this.w, dc = this.dc, lpl = this.lpl, lpr = this.lpr;
+    const cb = this.cb, cl = this.cl, cx = this.cx, cs = this.cs, ab = this.ab, al = this.al, ax = this.ax, apf = this.apf;
+    const rfb = this.rfb, rd1 = 1 - this.rdm, rdm = this.rdm, rl = this.rl * 0.6, rlc = this.rlc, gate = this.gate, rdl = this.rdl;
+    const eRel = Math.exp(-1 / (0.01 * sr)), hold = Math.round(0.22 * sr), gOpen = 1 / (0.002 * sr), gShut = 1 / (0.02 * sr);
+    const e1 = Math.round(0.013 * sr), e2 = Math.round(0.019 * sr);
+    for (let i = a; i < b; i++) {
+      if (g !== gt) g = gt > g ? Math.min(1, g + gs) : Math.max(0, g - gs);
+      const xl = L[i], xr = R[i];
+      let l = xl, r = xr;
+      if (ring) { const c = oc * rc - os * rs; os = oc * rs + os * rc; oc = c; l *= os; r *= os; }
+      if (dv) { l = sat(l * dv) * mk; r = sat(r * dv) * mk; }
+      switch (fm) {
+        case 1: l = this.svf(0, 0, l) * fg; r = this.svf(0, 1, r) * fg; break;
+        case 2: this.svf(0, 0, l); l = this.b * fg; this.svf(0, 1, r); r = this.b * fg; break;
+        case 3: this.svf(0, 0, l); this.svf(1, 0, this.h); l = this.h; this.svf(0, 1, r); this.svf(1, 1, this.h); r = this.h; break;
+        case 4: l = this.talk(0, l); r = this.talk(1, r); break;
+        case 5: l = 0.5 * (l + this.phase(0, l)); r = 0.5 * (r + this.phase(1, r)); break;
+        case 6: {
+          fd += dfd;
+          const ql = this.tap(sL, sw - fd), qr = this.tap(sR, sw - fd);
+          sL[sw] = 2 * sat((l + this.ffb * ql) * 0.5) + 1e-18; sR[sw] = 2 * sat((r + this.ffb * qr) * 0.5) + 1e-18;
+          l = this.fdy * l + this.fwt * ql; r = this.fdy * r + this.fwt * qr;
+          break;
+        }
+        case 7: this.sw = sw; sL[sw] = l; sR[sw] = r; l = this.shift(0, sL, this.prL); r = this.shift(1, sR, this.prR); break;
+      }
+      if (am) {
+        if (am === 2) { const m = (l + r) * 0.5; l = m * ga; r = m * gb;
+          if (er) { sL[sw] = m; l += er * this.tap(sL, sw - e1) * 0.6 + er * this.tap(sL, sw - e2) * 0.4; r += er * this.tap(sL, sw - e2) * 0.6 + er * this.tap(sL, sw - e1) * 0.4; } }
+        else { l *= ga; r *= gb; }
+        ga += dga; gb += dgb;
+      }
+      sw = (sw + 1) & sm;
+      l = xl + mx * (l - xl); r = xr + mx * (r - xr);
+      let ol = xl + g * (l - xl), or = xr + g * (r - xr);
+      if (tail) {
+        const vl = g * (sd ? xl : l), vr = g * (sd ? xr : r);
+        let tl = 0, tr = 0;
+        if (dn) {
+          dc += (dt - dc) * dgl;
+          let ql = this.tap(dL, w - dc), qr = this.tap(dR, w - dc * d2);
+          lpl += dlp * (ql - lpl); lpr += dlp * (qr - lpr); ql = lpl; qr = lpr;
+          if (dbp) { this.svf(5, 0, ql); ql = this.b * dbp; this.svf(5, 1, qr); qr = this.b * dbp; }
+          tl = ql * dlv; tr = qr * dlv;
+          let fl = fb * ql, fr = fb * qr;
+          if (tape) { fl = sat(fl * 1.3) / 1.3; fr = sat(fr * 1.3) / 1.3; }
+          const wl = pp ? (vl + vr) * 0.5 * ds + fr : vl * ds + fl, wr = pp ? fl : vr * ds + fr;
+          dL[w] = 2 * sat(wl * 0.5) + 1e-18; dR[w] = 2 * sat(wr * 0.5) + 1e-18;
+          w = (w + 1) & dm;
+        }
+        if (rn) {
+          let v = (vl + vr) * 0.5 + (tl + tr) * rdl;
+          if (rlc) { this.svf(6, 0, v); v = this.h; }
+          if (gate) {
+            const e = Math.abs(v);
+            this.env = e > this.env ? e : this.env * eRel;
+            if (this.env > 0.02) this.hold = hold; else if (this.hold > 0) this.hold--;
+            this.gg = this.hold > 0 ? Math.min(1, this.gg + gOpen) : Math.max(0, this.gg - gShut);
+          }
+          v = v * 0.035 + 1e-18;
+          let ul = 0, ur = 0;
+          for (let j = 0; j < 16; j++) {
+            const bf = cb[j], c = cx[j], o = bf[c];
+            cs[j] = o * rd1 + cs[j] * rdm; bf[c] = v + cs[j] * rfb;
+            cx[j] = c + 1 >= cl[j] ? 0 : c + 1;
+            if (j < 8) ul += o; else ur += o;
+          }
+          for (let j = 0; j < 8; j++) {
+            const bf = ab[j], c = ax[j], o = bf[c], u = j < 4 ? ul : ur;
+            bf[c] = u + o * apf; ax[j] = c + 1 >= al[j] ? 0 : c + 1;
+            if (j < 4) ul = o - u; else ur = o - u;
+          }
+          const gl = gate ? rl * this.gg : rl;
+          tl += ul * gl; tr += ur * gl;
+        }
+        ol += tl; or += tr;
+        const m = Math.abs(tl) + Math.abs(tr) + Math.abs(vl) + Math.abs(vr);
+        if (m > pk) pk = m;
+      }
+      if (ol > 1.5 || ol < -1.5) { const u = Math.abs(ol) - 1.5; ol = Math.sign(ol) * (1.5 + (0.45 * u) / (1 + u)); }
+      if (or > 1.5 || or < -1.5) { const u = Math.abs(or) - 1.5; or = Math.sign(or) * (1.5 + (0.45 * u) / (1 + u)); }
+      L[i] = ol; R[i] = or;
+    }
+    this.g = g; this.ga = ga; this.gb = gb; this.oc = oc; this.os = os; this.sw = sw; this.fd = fd;
+    this.w = w; this.dc = dc; this.lpl = lpl; this.lpr = lpr;
+    if (ring) { const m = 1 / Math.hypot(oc, os); this.oc *= m; this.os *= m; }   /* (the oscillator kept on its circle) */
+    this.q = pk > 1e-5 ? 0 : this.q + n;
+    let s = 0;
+    for (let i = a; i < b; i++) s += L[i] + R[i];
+    if (!Number.isFinite(s)) {                                     /* (never: but a NaN would stick) */
+      this.clear();
+      for (let i = a; i < b; i++) { if (!Number.isFinite(L[i])) L[i] = 0; if (!Number.isFinite(R[i])) R[i] = 0; }
+    }
+  }
+  /* the program changes while it sounds: the old one's output fades to the dry sound over 10 ms, then the new one starts
+     empty (as on the KAOSS PAD, a change erases the effect) */
+  swap(L, R) {
+    const n = L.length, st = 1 / (0.01 * this.sr), tL = this.tL, tR = this.tR;
+    for (let a = 0; a < n; a += 32) {
+      const b = Math.min(n, a + 32);
+      if (!this.np) { this.process(L.subarray(a), R.subarray(a)); return; }
+      for (let i = a; i < b; i++) { tL[i - a] = L[i]; tR[i - a] = R[i]; }
+      this.run(L, R, a, b);
+      for (let i = a; i < b; i++) {
+        const k = this.xf = Math.max(0, this.xf - st);
+        L[i] = tL[i - a] + (L[i] - tL[i - a]) * k; R[i] = tR[i - a] + (R[i] - tR[i - a]) * k;
+      }
+      if (this.xf === 0) { this.p = this.np; this.np = 0; this.config(); this.clear(); this.g = 0; this.idle = true; }
+    }
+  }
+  process(L, R) {
+    if (this.np) { this.swap(L, R); return; }
+    if (this.idle) { if (!this.on) return; this.idle = false; this.sx = this.x; this.sy = this.y; this.g = 0; this.q = 0; }
+    for (let i = 0, n = L.length; i < n; i += 32) this.run(L, R, i, Math.min(n, i + 32));
+    if (!this.on && this.g === 0 && this.q > this.span) { this.clear(); this.idle = true; }
+  }
+}
 /*PROTO-END*/
 
 /* ===================================================================== UI === */
@@ -5003,6 +5414,8 @@ const TEXT = {
     lvxScenesHint: "シーンはミックス、センド、フィルタ、各音色のノブ、INSERT、アルペジオ、マスターを記憶します（＋音色：プリセットとキットも、＋テンポ：BPM も）。タップ：呼び出し（モーフの小節数で）。保存→シーン：今の音を記憶。ダブルクリック：名前。F1–F8 呼び出し、Shift+F1–F8 保存。",
     lvxSub_deck: "このスマホ／パソコンの曲を FM-1 のテンポに合わせ、FM-1 の出力から鳴らします。",
     lvxHelp_deck: "曲を読み込む：音声ファイル（MP3、WAV、AAC…）。テンポと拍を自動で見つけます。違っていたら ÷2 ×2、数値を直す、または拍の頭で「ここが拍」。\n音は FM-1 の USB オーディオ出力へ送られ、FM-1 のエフェクトの後に足されます（エフェクトもマスターも曲にはかかりません）。AUDIO CLK がオンならモノのチャンネルに入り、クリックはそのまま。\nテンポ：「FM-1 に合わせる」は曲を FM-1 の BPM で（音程はそのまま）、「曲に合わせる」は FM-1 の BPM を曲のテンポにします。\nFM-1 の再生中（同期オン、MIDI クロックあり）に再生を押すと「待機中」になり、曲は FM-1 の次の小節の頭から入ります（近い小節から、ループ中はループの位置から）。START で合流：FM-1 の START で曲が始まるのは小節単位のループ中だけ（2 小節目から、ループの位置で）。FM-1 と停止：FM-1 の STOP で曲も止まります。ここが小節の頭：小節の 1 拍目で押す（曲ごとに保存）。同期：FM-1 の MIDI クロック（GLO > MIDI 3 > CLOCK OUT）で拍を合わせ続けます。ずれて聞こえたら遅延（ms）で調整。\nループ：1/4〜32 拍の自動ループ（もう一度で解除）、IN / OUT で自由に、÷2 ×2、リループ、解除。キュー：空のパッドで今の位置、ループ中ならそのループを記録。記録済みの位置はそこへ、ループはその頭へ移ってループします（クオンタイズ時は次の拍で）。リループ：ループの前や中ならそのまま進んでループに入り、ループを過ぎていれば頭へ戻ります。Shift＋クリック、右クリック、長押しで削除。\nローカット：約 300 Hz 以下を切ります（キックとベースは FM-1 に任せる）。キュー、ループ、テンポの直しは曲ごとにこのブラウザに残ります。",
+    lvxSub_deckfx: "曲だけにかかる KAOSS PAD 風のエフェクト。パッドに指を置いて動かします。",
+    lvxHelp_deckfx: "プログラム：KAOSS PAD のプログラム 1〜50（フィルタ、ディストーション、フェイザー、フランジャー、ピッチシフト、トレモロ、ディレイ／エコー、リバーブ、リングモジュレーター、パン…）。横の前／次で切り替え。パッドの下に、そのプログラムで X と Y が何を動かすかが出ます。\nパッド：指（またはマウス）を置いている間エフェクトがかかります。X は横、Y は縦。離すと、ディレイ・エコー・リバーブは残響が鳴り続け（新しい音は入りません）、他のエフェクトは元の曲に戻ります。キーボード：パッドにフォーカスして矢印キーで位置を動かします（押している間エフェクトがかかります）。\nHOLD：指を離しても最後の位置でエフェクトが続きます。もう一度触れると位置が動きます。HOLD オフなら、指を離すとエフェクトも止まります。\nマップ：6 つのキー。空のキーを押すと今のプログラムを記録（HOLD オンで位置を保持中なら、その位置も）。記録済みのキーを押すと呼び出し（位置があれば HOLD がオンになり、すぐその位置でエフェクトがかかります）。長押し、Shift＋クリック、右クリックで今のプログラムに置き換え。\nディレイの長さはデッキのテンポに合わせます：X に 8 つのゾーン（1/16、1/8、付点 1/8、1/4、付点 1/4、1/2、3/4、1 小節）。ステップのエフェクトもテンポに合わせて進みます（STEP PHASER は X で 4 分〜32 分音符、ほかは 16 分音符）。LFO の速さは自由です。\nかかるのは曲だけで、デッキのローカットとレベルの前に入ります（FM-1 のエフェクトもマスターも曲にはかかりません）。プログラム、HOLD、マップのキーはこのブラウザに残ります。",
     dkListTitle: "曲リスト", dkListEmpty: "曲はまだありません。「曲を読み込む」で追加（複数選べます）。",
     dkListGo: "この曲をデッキに読み込む", dkListStop: "曲を変えるには、まずデッキを止めてください。", dkListDel: "リストから削除",
     dkListTemp: "このセッションのみ", dkListDelFail: "保存に失敗したため、リストから削除できません：", dkListMem: "曲をこのブラウザに保存できません（容量不足？）。このセッションの間だけリストに残ります。",
@@ -5015,6 +5428,11 @@ const TEXT = {
     dkBarHere: "ここが小節の頭", dkBarHereTip: "小節の 1 拍目で押す：小節線と待機スタートがここから小節を数えます（曲ごとに保存）",
     dkSync: "同期", dkTempo: "テンポ", dkModeFollow: "FM-1 に合わせる", dkModeLead: "曲に合わせる",
     dkSongBpm: "曲の BPM", dkBeatHere: "ここが拍", dkBeatHereTip: "拍の頭で押す：拍の位置をここに合わせます", dkLowcut: "ローカット", dkQuant: "クオンタイズ",
+    dkFxTitle: "FX パッド", dkFxProg: "FX プログラム", dkFxPrev: "前のプログラム", dkFxNext: "次のプログラム",
+    dkFxPad: "FX パッド：指を置いたまま動かす（X、Y）。フォーカス中は矢印キーで動かし、押している間エフェクトがかかります",
+    dkFxHold: "HOLD", dkFxHoldTip: "指を離しても最後の位置でエフェクトが続きます（オフでエフェクトも止まります）",
+    dkFxMap: "マップ", dkFxMapSet: "押して今のプログラムをここに記録", dkFxMapTip: "押す：呼び出し・長押し、Shift＋クリック、右クリック：今のプログラムを記録",
+    dkFxMapHeld: "{x}·{y} でホールド", dkFxXY: "X: {x} · Y: {y}",
     dkLevel: "レベル", dkLatency: "遅延", dkLoopL: "ループ", dkLoop_in: "IN", dkLoop_out: "OUT", dkLoop_half: "÷2", dkLoop_double: "×2",
     dkLoop_reloop: "リループ", dkLoop_exit: "解除", dkCues: "キュー", dkCueAt: "キュー", dkCueLoopAt: "ループ {a}–{b}", dkCueSet: "押してキューを記録", dkWave: "曲の全体（タップで移動）",
     dkClockOn: "FM-1 の CLOCK OUT をオン", dkFindOut: "FM-1 の出力を探す", dkOutTo: "出力：", dkOutOwn: "出力：この機器の出力（FM-1 が見つかりません）",
@@ -5370,6 +5788,8 @@ const TEXT = {
     lvxScenesHint: "A scene keeps the mix, the sends, the filters, each sound's knobs, the INSERT, the arp and the master bus (+ sounds: the presets and kit too; + tempo: the BPM). Tap: recall (over the morph's bars). STORE then a scene: keep what plays now. Double-click: rename. F1–F8 recall, Shift+F1–F8 store.",
     lvxSub_deck: "A song from this phone or computer, at the FM-1's tempo, out of the FM-1.",
     lvxHelp_deck: "load songs: audio files (MP3, WAV, AAC…). The tempo and the beats are found by themselves; if they are off, ÷2 ×2, type the BPM, or press “beat here” on a beat.\nThe sound goes to the FM-1's USB audio output and is added after the FM-1's effects (no effect and no MASTER on the song). With AUDIO CLK on it is in the mono channel; the click stays a click.\ntempo: “to the FM-1” plays the song at the FM-1's BPM (the pitch kept); “to the song” sets the FM-1's BPM to the song's.\nplay while the FM-1 plays (sync on, its MIDI clock coming in): the button shows “armed” and the song comes in on the FM-1's next bar (from the nearest bar, or in a loop at the loop's place). joins on START: the FM-1's START starts the song only in a whole-bar loop (on bar 2, in the loop's phase). stops with the FM-1: its STOP stops the song. bar starts here: press on a bar's first beat (kept per song). sync: keeps the beats together by the FM-1's MIDI clock (GLO > MIDI 3 > CLOCK OUT). If it sounds early or late, set the latency (ms).\nloop: auto loops of 1/4 to 32 beats (again: off), IN / OUT for your own, ÷2 ×2, reloop, exit. cues: an empty pad keeps the playhead, or the loop that is on; a pad with a point jumps there, one with a loop jumps to the loop's start and loops (with quantize, at the next beat). reloop: before or inside the loop, the song plays on into it; past its end, it jumps back to its start. Shift-click, right-click or a long press deletes it.\nlow cut: cuts below ~300 Hz (leave the kick and bass to the FM-1). Cues, loops and tempo fixes stay in this browser, per song.",
+    lvxSub_deckfx: "A KAOSS PAD-style effect on the song only: hold a finger on the pad and move it.",
+    lvxHelp_deckfx: "program: the KAOSS PAD's programs 1–50 (filters, distortion, phasers, flangers, pitch shift, tremolo, delays and echoes, reverbs, ring mod, pans…); previous / next step through them. Under the pad: what X and Y do in this program.\nthe pad: the effect works while a finger (or the mouse) is on it; X across, Y up and down. Let go: delays, echoes and reverbs ring out their tail (no new sound goes in); the other effects go back to the dry song. Keyboard: focus the pad; the arrow keys move the point and the effect works while one is held.\nHOLD: the effect stays at the last point when the finger lifts; touch again to move it. HOLD off: the effect stops when the finger lifts.\nmap: 6 keys. Tap an empty key: it keeps the program (and, with HOLD on and a point held, that point). Tap a kept key: its program comes back (with a point: HOLD goes on and the effect starts there at once). A long press, Shift-click or right-click keeps the current program there instead.\nDelay times follow the deck's tempo: 8 zones on X (1/16, 1/8, dotted 1/8, 1/4, dotted 1/4, 1/2, 3/4, 1 bar); stepped effects step on the tempo too (STEP PHASER: 1/4 to 1/32 by X; the others: 1/16). LFO speeds are free.\nOnly the song goes through it, before the deck's low cut and level; the FM-1's effects and MASTER still stay off the song. The program, HOLD and the map keys stay in this browser.",
     dkListTitle: "songs", dkListEmpty: "No songs yet. Add some with “load songs” (pick several at once).",
     dkListGo: "Load this song into the deck", dkListStop: "Stop the deck first to change the song.", dkListDel: "Remove from the list",
     dkListTemp: "this session only", dkListDelFail: "storage failed, not removed from the list: ", dkListMem: "This browser cannot store the song (full?). It stays in the list for this session only.",
@@ -5382,6 +5802,11 @@ const TEXT = {
     dkBarHere: "bar starts here", dkBarHereTip: "press on a bar's first beat: the bar lines and the armed start count bars from it (kept per song)",
     dkSync: "sync", dkTempo: "tempo", dkModeFollow: "to the FM-1", dkModeLead: "to the song",
     dkSongBpm: "the song's BPM", dkBeatHere: "beat here", dkBeatHereTip: "press on a beat: the beats move to it", dkLowcut: "low cut", dkQuant: "quantize",
+    dkFxTitle: "FX pad", dkFxProg: "FX program", dkFxPrev: "previous program", dkFxNext: "next program",
+    dkFxPad: "FX pad: hold a finger on it and move it (X, Y); focused, the arrow keys move it and the effect works while one is held",
+    dkFxHold: "HOLD", dkFxHoldTip: "the effect stays at the last point when you let go (off: the effect stops)",
+    dkFxMap: "map", dkFxMapSet: "press to keep the current program here", dkFxMapTip: "press: recall · long press, Shift-click or right-click: keep the current program here",
+    dkFxMapHeld: "held at {x}·{y}", dkFxXY: "X: {x} · Y: {y}",
     dkLevel: "level", dkLatency: "latency", dkLoopL: "loop", dkLoop_in: "IN", dkLoop_out: "OUT", dkLoop_half: "÷2", dkLoop_double: "×2",
     dkLoop_reloop: "reloop", dkLoop_exit: "exit", dkCues: "cues", dkCueAt: "cue at", dkCueLoopAt: "loop {a}–{b}", dkCueSet: "press to keep a cue here", dkWave: "the whole song (tap to go there)",
     dkClockOn: "turn the FM-1's CLOCK OUT on", dkFindOut: "find the FM-1's output", dkOutTo: "out:", dkOutOwn: "out: this device's own output (no FM-1 found)",
@@ -11893,11 +12318,13 @@ const DK = { ctx: null, node: null, mix: null, dry: null, wet: null, song: null,
   sync: true, follow: true, stop: true, armed: null, said: false, sink: "", outs: [], fmOut: false, devWatch: false, ready: null, spk: null, spkAt: 0, lead: 0, syncAt: 0, timer: 0, ui: {},
   built: null, lang: "",   /* the card: built for this connection and language (as LIVE) */
   list: [], listId: null, listP: null, busy: false, asked: false,   /* the song list, the entry loaded, its first read, a song loading */
-  clk: { run: false, n: -1, t: 0, per: 0, seen: 0 } };
+  clk: { run: false, n: -1, t: 0, per: 0, seen: 0 },
+  fx: { p: 1, hold: false, map: new Array(DECK.FX_MAP).fill(null) },   /* the FX pad: program, HOLD, the map keys (kept) */
+  fxPt: { x: 0.5, y: 0.5, touch: false, held: false }, fxBpm: 0 };  /* (the point, a finger on it, held there; the tempo last sent) */
 const DK_KEY = "sloop-deck";
 const dkOk = () => !!dev && !!dev.info && dev.info.proto >= 14;
 function dkPrefs(save) {
-  const keys = ["q", "lowcut", "mode", "level", "lat", "sync", "follow", "stop"];
+  const keys = ["q", "lowcut", "mode", "level", "lat", "sync", "follow", "stop", "fx"];
   try {
     if (save) localStorage.setItem(DK_KEY, JSON.stringify(Object.fromEntries(keys.map((k) => [k, DK[k]]))));
     else { const o = JSON.parse(localStorage.getItem(DK_KEY) || "{}"); for (const k of keys) if (k in o) DK[k] = o[k]; }
@@ -11919,11 +12346,13 @@ async function dkCtx() {
     if (!window.AudioContext || !window.AudioWorkletNode) throw new Error(t("dkNoAudio"));
     const ctx = new AudioContext({ latencyHint: "interactive", sampleRate: 44100 });
     const code = `${DeckWsola.toString()}
+${DeckFx.toString()}
 class P extends AudioWorkletProcessor {
   constructor() {
-    super(); this.w = null; this.play = false; this.n = 0;
+    super(); this.w = null; this.play = false; this.n = 0; this.fx = new DeckFx(sampleRate);
     this.port.onmessage = (e) => {
       const m = e.data;
+      if (m.fx) { this.fx.set(m.fx); return; }
       if (m.load) { this.w = new DeckWsola(m.load.L, m.load.R, sampleRate); this.play = false; return; }
       const w = this.w;
       if (!w) return;
@@ -11936,10 +12365,11 @@ class P extends AudioWorkletProcessor {
     };
   }
   process(i, o) {
-    const w = this.w;
-    if (!w || !this.play) return true;
+    const w = this.w, L = o[0][0], R = o[0][1];
+    if (!w || !this.play) { if (this.fx.busy()) this.fx.process(L, R); return true; }   /* (stopped: the FX pad's tail rings out) */
     const go = w.startF;
-    w.process(o[0][0], o[0][1], currentFrame);
+    w.process(L, R, currentFrame);
+    this.fx.process(L, R);
     if (w.startF != null) return true;                 /* (armed, not yet: silence, nothing to report) */
     if ((++this.n & 7) === 0 || w.ended || go != null)  /* (go: the frame of the start in this block, reported at once; t: the block's end, where playPos is) */
       this.port.postMessage({ pos: w.playPos, t: currentTime + o[0][0].length / sampleRate, ended: w.ended, go });
@@ -11966,6 +12396,7 @@ registerProcessor("sloop-deck", P);`;
       if (m.ended && DK.playing) { DK.playing = false; DK.pos = 0; dkSeek(0); dkRender(); }
     };
     Object.assign(DK, { ctx, node, dry, wet, mix });
+    DK.fxBpm = 0; dkFxSend();                          /* (the FX pad as it is: program, point, tempo) */
     await dkSink();
     return ctx;
   })().catch((e) => { DK.ready = null; throw e; });
@@ -12183,6 +12614,7 @@ const dkRates = () => {
 };
 function dkTick() {
   const s = DK.song;
+  if (DK.node && dkFxBpm() !== DK.fxBpm) dkFxSend();  /* (the FX pad's echoes on the tempo played) */
   if (!s || !DK.node) return;
   const r = dkRates();
   if (DK.mode === DECK.LEAD && dev && dev.dump && DK.lead !== r.bpm && dkFmBpm() !== r.bpm) {   /* the FM-1 to the song's tempo, once */
@@ -12486,6 +12918,130 @@ function dkListState() {
   });
   U.listStop.hidden = !(stop && DK.list.length);
 }
+/* ---- the FX pad (a Kaoss Pad's programs 1–50, on the song): a program, the pad (the effect while a finger is on it, or
+   at the point held with HOLD), six map keys (a press recalls, a long press keeps the program here, with HOLD its point).
+   DeckFx runs in the deck's worklet, after the player, before the low cut and the level */
+const dkFxBpm = () => { const r = dkRates(); return r.bpm > 0 ? r.bpm : dkFmBpm() || 120; };   /* (the tempo played) */
+const dkFxOn = () => DK.fxPt.touch || (DK.fx.hold && DK.fxPt.held);
+function dkFxSend() {
+  if (!DK.node) return;
+  const P = DK.fxPt;
+  DK.fxBpm = dkFxBpm();
+  DK.node.port.postMessage({ fx: { p: DK.fx.p, x: P.x, y: P.y, on: dkFxOn(), bpm: DK.fxBpm } });
+}
+/* the kept settings as read back (another version's, or edited): a program 1–50, a map key empty, a program, or one and
+   its point */
+function dkFxFix() {
+  const f = DK.fx && typeof DK.fx === "object" ? DK.fx : {}, n = DeckFx.PROGS.length;
+  const prog = (v) => (Number.isInteger(v) && v >= 1 && v <= n ? v : 0), u = (v) => typeof v === "number" && v >= 0 && v <= 1;
+  DK.fx = { p: prog(f.p) || 1, hold: f.hold === true,
+    map: Array.from({ length: DECK.FX_MAP }, (_, k) => {
+      const m = Array.isArray(f.map) ? f.map[k] : null;
+      if (!m || !prog(m.p)) return null;
+      return u(m.x) && u(m.y) ? { p: m.p, x: m.x, y: m.y } : { p: m.p };
+    }) };
+}
+function dkFxProg(p) {
+  DK.fx.p = Math.max(1, Math.min(DeckFx.PROGS.length, p));
+  dkPrefs(true); dkFxSend(); dkFxRender();
+}
+/* a finger (or the arrow keys) on the pad at x, y (0..1, from the bottom left); lifted: held there with HOLD, else off */
+function dkFxTouch(x, y) {
+  Object.assign(DK.fxPt, { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), touch: true });
+  dkFxSend(); dkFxRender();
+}
+function dkFxLift() {
+  if (!DK.fxPt.touch) return;
+  DK.fxPt.touch = false; DK.fxPt.held = DK.fx.hold;
+  dkFxSend(); dkFxRender();
+}
+function dkFxHold() {
+  DK.fx.hold = !DK.fx.hold;
+  if (!DK.fx.hold) DK.fxPt.held = false;                /* (on: holds from the next touch) */
+  dkPrefs(true); dkFxSend(); dkFxRender();
+}
+/* a map key: empty or a long press keeps the program (and the point, held with HOLD); a press recalls it (its point:
+   HOLD on, the effect there at once) */
+function dkFxMap(k, store) {
+  const m = DK.fx.map[k], P = DK.fxPt;
+  if (store || !m) {
+    DK.fx.map[k] = DK.fx.hold && (P.held || P.touch) ? { p: DK.fx.p, x: P.x, y: P.y } : { p: DK.fx.p };
+    dkPrefs(true); dkFxRender();
+    return;
+  }
+  DK.fx.p = m.p;
+  if (m.x != null) { DK.fx.hold = true; Object.assign(P, { x: m.x, y: m.y, held: true }); }
+  dkPrefs(true); dkFxSend(); dkFxRender();
+}
+function dkFxBuild() {
+  dkFxFix();
+  DK.fxPt.touch = false; dkFxSend();                  /* (rebuilt under a finger: the old pad's lift never comes) */
+  const U = DK.ui, n = DeckFx.PROGS.length;
+  U.fxProg = el("select", { class: "dkfxsel", "aria-label": t("dkFxProg"), onchange: (e) => dkFxProg(+e.target.value) },
+    ...DeckFx.PROGS.map((pr, k) => el("option", { value: k + 1, text: `${String(k + 1).padStart(2, "0")} ${pr.name}` })));
+  U.fxPrev = el("button", { type: "button", text: "‹", "aria-label": t("dkFxPrev"), onclick: () => dkFxProg(((DK.fx.p + n - 2) % n) + 1) });
+  U.fxNext = el("button", { type: "button", text: "›", "aria-label": t("dkFxNext"), onclick: () => dkFxProg((DK.fx.p % n) + 1) });
+  U.fxHold = el("button", { type: "button", class: "tog", text: t("dkFxHold"), title: t("dkFxHoldTip"), onclick: dkFxHold });
+  U.fxXY = el("span", { class: "dkfxxy" });
+  U.fxHint = el("span", { class: "dim" });
+  U.fxDot = el("span", { class: "dkfxdot" });
+  const pad = U.fxPad = el("div", { class: "dkfxpad", tabindex: 0, role: "application", "aria-label": t("dkFxPad") }, U.fxDot);
+  const at = (e) => { const r = pad.getBoundingClientRect(); dkFxTouch((e.clientX - r.left) / r.width, 1 - (e.clientY - r.top) / r.height); };
+  pad.addEventListener("pointerdown", (e) => {
+    if (e.button > 0 || U.fxId != null) return;
+    e.preventDefault(); pad.focus();
+    pad.setPointerCapture(e.pointerId); U.fxId = e.pointerId; at(e);
+  });
+  pad.addEventListener("pointermove", (e) => { if (e.pointerId === U.fxId) at(e); });
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"])
+    pad.addEventListener(ev, (e) => { if (e.pointerId === U.fxId) { U.fxId = null; dkFxLift(); } });
+  const KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowDown: [0, -1], ArrowUp: [0, 1] };
+  pad.addEventListener("keydown", (e) => {
+    const d = KEYS[e.key];
+    if (e.key === "Escape") { dkFxLift(); return; }
+    if (!d || U.fxId != null) return;
+    e.preventDefault();
+    const s = e.shiftKey ? 0.25 : 1 / 16, P = DK.fxPt;
+    dkFxTouch(P.x + d[0] * s, P.y + d[1] * s);
+  });
+  pad.addEventListener("keyup", (e) => { if (KEYS[e.key] && U.fxId == null) dkFxLift(); });
+  pad.addEventListener("blur", () => { if (U.fxId == null) dkFxLift(); });
+  U.fxMap = Array.from({ length: DECK.FX_MAP }, (_, k) => {   /* (the long press as the cue pads') */
+    const b = el("button", { type: "button", class: "dkfxmap", onclick: (e) => dkFxMap(k, e.shiftKey) });   /* (Shift: keep, from the keyboard too) */
+    b.addEventListener("pointerdown", () => { b._held = false; b._t = setTimeout(() => { b._held = true; dkFxMap(k, true); }, 700); });
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, () => clearTimeout(b._t));
+    b.addEventListener("click", (e) => { if (b._held) { b._held = false; e.stopImmediatePropagation(); } }, true);
+    b.addEventListener("contextmenu", (e) => { e.preventDefault(); if (!b._held) dkFxMap(k, true); });
+    return b;
+  });
+  const card = el("div", { class: "card lvcard dkfxcard" },
+    el("div", { class: "lvhead" }, el("h2", { text: t("dkFxTitle") })),
+    el("div", { class: "lvgrp" }, U.fxPrev, U.fxProg, U.fxNext, U.fxHold),
+    pad,
+    el("div", { class: "lvgrp" }, U.fxXY, U.fxHint),
+    el("div", { class: "lvgrp" }, el("span", { class: "dim", text: t("dkFxMap") }), ...U.fxMap));
+  lvxDecorate(card, "deckfx");
+  dkFxRender();
+  return card;
+}
+function dkFxRender() {
+  const U = DK.ui;
+  if (!U.fxPad) return;
+  const pr = DeckFx.PROGS[DK.fx.p - 1], P = DK.fxPt, on = dkFxOn(), pos = (v) => (1 + Math.round(v * 8)).toString();
+  U.fxProg.value = String(DK.fx.p);
+  U.fxHold.setAttribute("aria-pressed", String(DK.fx.hold));
+  U.fxXY.textContent = t("dkFxXY").replace("{x}", pr.x).replace("{y}", pr.y);
+  U.fxHint.textContent = pr.hint;
+  U.fxDot.style.left = `${P.x * 100}%`; U.fxDot.style.top = `${(1 - P.y) * 100}%`;
+  U.fxPad.classList.toggle("on", on);
+  U.fxMap.forEach((b, k) => {
+    const m = DK.fx.map[k];
+    b.setAttribute("aria-pressed", String(!!m));
+    b.replaceChildren(String(k + 1), ...(m ? [el("small", { text: String(m.p).padStart(2, "0") })] : []));
+    b.title = !m ? t("dkFxMapSet") : `${String(m.p).padStart(2, "0")} ${DeckFx.PROGS[m.p - 1].name}`
+      + (m.x != null ? ` · ${t("dkFxMapHeld").replace("{x}", pos(m.x)).replace("{y}", pos(m.y))}` : "") + ` · ${t("dkFxMapTip")}`;
+  });
+}
 function dkRender() {
   const U = DK.ui, s = DK.song;
   if (!U.play) return;
@@ -12578,7 +13134,7 @@ function dkDraw() {
 let dkShown = false;
 function dkShow() {
   if (!dev || !dev.dump) return;
-  if (DK.built !== dev || DK.lang !== lang) { $("dk").replaceChildren(dkBuild(), dkListBuild()); DK.built = dev; DK.lang = lang; }
+  if (DK.built !== dev || DK.lang !== lang) { $("dk").replaceChildren(dkBuild(), dkFxBuild(), dkListBuild()); DK.built = dev; DK.lang = lang; }
   dkShown = true;
   dkRender();
   lvStart();

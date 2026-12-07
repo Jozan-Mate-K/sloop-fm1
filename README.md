@@ -261,7 +261,7 @@ Save up to four sections **A–D** (SAVE + keys 5–8), play them live on the ne
 
 The FM-1 is also a **USB audio input**: record its master output on a computer, no driver, over the same cable as MIDI and the editor. Details: [USB audio](#usb-audio-record-the-fm-1-on-a-computer).
 
-New since 2.8.5, it is also a **USB audio output**: what the computer or phone plays comes out of the FM-1, added after its effects and MASTER. The editor's **DECK** page plays your songs into it in time with the FM-1 (BPM and beats found, the song stretched to the FM-1's tempo, a start on the next bar, loops, 8 hot cues). Details: [GUIDE.md](GUIDE.md#usb-audio-out) and [DECK](GUIDE.md#deck).
+New since 2.8.5, it is also a **USB audio output**: what the computer or phone plays comes out of the FM-1, added after its effects and MASTER. The editor's **DECK** page plays your songs into it in time with the FM-1 (BPM and beats found, the song stretched to the FM-1's tempo, a start on the next bar, loops, 8 hot cues, a KAOSS PAD-style FX pad on the song). Details: [GUIDE.md](GUIDE.md#usb-audio-out) and [DECK](GUIDE.md#deck).
 
 ### Lights for playing in the dark (2.3)
 
@@ -448,7 +448,7 @@ Audio preview requires the served site, rather than the downloaded single-file e
 
 **As an app, also on Android (2.6).** Open the [online editor](https://isod89.github.io/sloop-fm1/webapp/editor/) or the installer once with internet, then *Install the app* (under Connect, or on the installer page; or Chrome's menu → *Install app* / *Add to Home screen*). From then on the SLOOP app opens the editor without internet, and its link to the installer works offline too (with the firmware it installs). It stays the online site kept by the browser, so it uses the same sound library as the online editor, and it takes each new SLOOP version by itself the next time it opens online. On Android, use the app rather than the downloaded file: Chrome on Android does not allow MIDI in a downloaded file.
 
-- **DECK** — a song from the computer or phone (MP3, WAV…), played into the FM-1's USB audio output in time with it: tempo match, sync to its MIDI clock, a start on its next bar, loops and hot cues. See [GUIDE.md](GUIDE.md#deck).
+- **DECK** — a song from the computer or phone (MP3, WAV…), played into the FM-1's USB audio output in time with it: tempo match, sync to its MIDI clock, a start on its next bar, loops and hot cues, and a KAOSS PAD-style FX pad on the song only. See [GUIDE.md](GUIDE.md#deck).
 - **Sound** — every parameter of the selected track, the engines and the presets; on an FM6 track the **FM6** panel: every operator, the bank, **Import / Export SysEx** (DX7 voices and banks).
 - **Sequencer** — the steps, as tiles or as a **piano roll**, and the track's length (1–64 steps); on the drum track a grid of 16 sounds × the steps, with levels and ratchets, and the kit. Click a step for its nudge, parameter locks and fill condition. **Export MIDI / Import MIDI**: the selected track as a MIDI file, and back.
 - **Tracks** — the four channel strips.
