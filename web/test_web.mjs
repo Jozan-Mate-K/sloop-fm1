@@ -35,7 +35,7 @@ const E = vm.runInNewContext(proto + `
    UP, bank, capturePatch, auditionPatch, startWatch, libraryFile, readLibraryFile, paramKeys, patternFromSteps, stepsFromPattern, upName,
    mixer, GM_DRUM, drumName, parseNotes, fmtValue, F, DRUM_LANES, LV_NAMES, emptyDrum, lockable, MICRO, FC, fillGet, fillSet, pack7, unpack7,
    loudDb, matchGains, withGain, LEVEL_MIN, backupCapture, backupRestore, backupObjects, b64enc, b64dec, FM6, KIT, kitPad, kitZones, kitLen, kitBytes, kitFit, kitSplit, kitLaneOf, kitPlace, zipRead, ROLL, SMF, ARR, mockSettings, fm6CartWrite, fm6CartPreset, fm6CartSlots, fm6CartPresets, DSYN, DSYN_MOCK_NAMES, DSYN_MOCK_KITS, SetGate, bkProjFormat, bkDevFormat, bkFwAtLeast, THEME, FM1_PORT_ED: FM1_PORT, fm1Ports, LOOP, LIVE, LVX, SONGF, songCapture, songLoad, songObjects, KM, BK,
-   DECK, deckBpm, deckGrid, deckBeat, deckTime, deckAutoLoop, deckLoopScale, deckSnap, deckJumpAt, deckRate, deckSync, deckPeaks, deckPickOut, DeckWsola,
+   DECK, deckBpm, deckGrid, deckBeat, deckTime, deckAutoLoop, deckLoopScale, deckSnap, deckJumpAt, deckRate, deckSync, deckPeaks, deckPickOut, DeckWsola, DeckFx,
    deckDown, deckBarAt, deckArm, deckLoopBars, deckJoinPos, deckBeatMs, deckCue, deckReloop, deckListAdd, deckListRemove, deckListSet, deckListKept })`,
 { setTimeout, clearTimeout, setInterval, clearInterval, console, TextEncoder, TextDecoder, Blob, Response, DecompressionStream });
 
@@ -1524,7 +1524,7 @@ async function editorV14() {
   /* the page: the deck's strings used are in both languages (the general check), the worklet built from the class */
   ok(/\$\{DeckWsola\.toString\(\)\}/.test(html) && /registerProcessor\("sloop-deck"/.test(html) && /setSinkId/.test(html) && /e\.data\[0\] >= 0xF8/.test(html),
     "deck: the worklet runs DeckWsola; the FM-1's output picked by setSinkId; the MIDI clock reaches the deck");
-  ok(/if \("start" in m\) \{ w\.startF = m\.start; this\.play = true; \}/.test(html) && /w\.process\(o\[0\]\[0\], o\[0\]\[1\], currentFrame\)/.test(html)
+  ok(/if \("start" in m\) \{ w\.startF = m\.start; this\.play = true; \}/.test(html) && /w\.process\(L, R, currentFrame\)/.test(html)
     && /postMessage\(\{ ratio, seek: pos \* s\.rate, start: frame \}\)/.test(html) && /if \(m\.go != null && DK\.armed && DK\.armed\.frame === m\.go\)/.test(html),
     "deck: the armed start reaches the worklet (start: a frame, currentFrame passed) and its start comes back");
   {   /* DECK: its own page, LIVE's state read there; LIVE no longer builds the deck */
@@ -1552,8 +1552,116 @@ async function editorV14() {
       && /store\.setMeta\(DK_LIST, deckListKept\(DK\.list\)\)/.test(dkl) && /store\.getMeta\(DK_LIST\)/.test(dkl) && /store\.getMeta\(dkFileKey\(id\)\)/.test(dkl)
       && /store\.delMeta\(dkFileKey/.test(dkl) && /delMeta: \(k\) => tx\("meta", "readwrite", \(os\) => os\.delete\(k\)\)/.test(html)
       && /navigator\.storage\.persist\(\)/.test(dkl) && /indexedDB\.open\("felucca-editor", 1\)/.test(html)
-      && /replaceChildren\(dkBuild\(\), dkListBuild\(\)\)/.test(html) && /if \(!e \|\| DK\.playing \|\| DK\.armed \|\| DK\.busy\) return;/.test(dkl),
+      && /replaceChildren\(dkBuild\(\), dkFxBuild\(\), dkListBuild\(\)\)/.test(html) && /if \(!e \|\| DK\.playing \|\| DK\.armed \|\| DK\.busy\) return;/.test(dkl),
       "deck list: several files picked, stored in IndexedDB meta (deck-list, deck-file:<id>, DB still v1), not loaded while playing");
+  }
+}
+/* the deck's effect pad: the 50 KAOSS PAD programs; every one bounded; an insert gives the sound back once released; a
+   delay / reverb gates its input and rings on */
+function editorDeckFx() {
+  const rate = 44100, P = E.DeckFx.PROGS;
+  const run = (fx, L, R) => { for (let i = 0; i < L.length; i += 128) fx.process(L.subarray(i, i + 128), R.subarray(i, i + 128)); };
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+  const sig = () => {                                            /* 1 s of white noise, 1 s of 220 Hz, at 0.5 */
+    const L = new Float32Array(rate * 2), R = new Float32Array(rate * 2);
+    for (let i = 0; i < rate; i++) { L[i] = rnd() - 0.5; R[i] = rnd() - 0.5; }
+    for (let i = rate; i < rate * 2; i++) L[i] = R[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / rate);
+    return [L, R];
+  };
+  const sine = (hz) => Float32Array.from({ length: rate }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * i) / rate));
+  const TAIL = (n) => (n >= 21 && n <= 40) || (n >= 44 && n <= 46);
+  ok(P.length === 50 && P[0].name === "LOW PASS FILTER" && P[17].name === "PITCH SHIFT" && P[20].name === "TAPE ECHO" && P[30].name === "REVERB (HALL)"
+    && P[46].name === "3D PAN" && P[49].name === "STEP PHASER" && P[0].y === "DI/FX BALANCE, RESONANCE" && P[17].x === "Lch PITCH" && P[8].hint === 'For "Bass Cut"'
+    && P.every((p, i) => p.name && p.x && p.y && p.hint && !/SAMPLE/.test(p.name) && p.tail === TAIL(i + 1)),
+    "deck fx: the 50 KAOSS PAD programs, names and pad labels; delays and reverbs ring on");
+  ok(/\$\{DeckFx\.toString\(\)\}/.test(html), "deck fx: the worklet runs DeckFx");
+  let worst = 0;
+  const bad = [];
+  for (let p = 1; p <= 50; p++) for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]]) {
+    const fx = new E.DeckFx(rate), [L, R] = sig();
+    fx.set({ p, x, y, on: true, bpm: 120 });
+    run(fx, L, R);
+    let pk = 0;
+    for (let i = 0; i < L.length; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
+    if (!(pk < 2)) bad.push(`${p} at ${x},${y}`);
+    else worst = Math.max(worst, pk);
+  }
+  ok(!bad.length, `deck fx: every program, every corner: finite, under 2 (peak ${worst.toFixed(2)}) ${bad.join(" ")}`);
+  {                                                              /* a program change while it sounds: no step, then the new one */
+    const fx = new E.DeckFx(rate), x = sine(220), y = sine(220);
+    fx.set({ p: 2, x: 0, y: 1, on: true, bpm: 120 });            /* (a closed low pass: far from the dry sound) */
+    run(fx, x.subarray(0, 8192), y.subarray(0, 8192));
+    fx.set({ p: 10, x: 1, y: 1 });
+    const seg = x.slice(8192, 8192 + 512), seg2 = y.slice(8192, 8192 + 512);   /* (the 10 ms fade and a little more) */
+    run(fx, seg, seg2);
+    let step = Math.abs(seg[0] - x[8191]);
+    for (let i = 1; i < seg.length; i++) step = Math.max(step, Math.abs(seg[i] - seg[i - 1]));
+    ok(step < 0.05 && fx.p === 10 && fx.np === 0, `deck fx: a program change while it sounds fades (largest step ${step.toFixed(3)}), then the new program`);
+  }
+  let exact = true, still = true;
+  for (const p of [1, 9, 11, 16, 18, 41, 47, 48]) {
+    const fx = new E.DeckFx(rate), [L, R] = sig(), [L2, R2] = sig();
+    fx.set({ p, x: 0.3, y: 0.8, on: true, bpm: 120 });
+    run(fx, L.subarray(0, 8192), R.subarray(0, 8192));
+    fx.set({ on: false });
+    run(fx, L.subarray(8192, 16384), R.subarray(8192, 16384));
+    const a = L2.slice(16384, 32768), b = R2.slice(16384, 32768);
+    run(fx, a, b);
+    if (a.some((v, i) => v !== L2[16384 + i]) || b.some((v, i) => v !== R2[16384 + i])) exact = false;
+    const z = new Float32Array(1024), z2 = new Float32Array(1024);
+    if (fx.busy()) still = false;
+    run(fx, z, z2);
+    if (z.some((v) => v !== 0) || z2.some((v) => v !== 0)) still = false;
+  }
+  ok(exact && still, "deck fx: an insert released gives the sound back exactly; then not busy, silence stays silent");
+  const lpf = (x) => {
+    const fx = new E.DeckFx(rate), L = sine(5000), R = L.slice();
+    fx.set({ p: 1, x, y: 0.5, on: true });
+    run(fx, L, R);
+    let e = 0;
+    for (let i = rate / 2; i < rate; i++) e += L[i] * L[i];
+    return 10 * Math.log10(e + 1e-30);
+  };
+  const db = lpf(1) - lpf(0);
+  ok(db > 20, `deck fx: LOW PASS FILTER, FREQ from right to left: 5 kHz down ${db.toFixed(0)} dB`);
+  /* DELAY at 120: the 1/4 zone, 0.5 s; released, what comes in is not echoed, what is in the line still is */
+  {
+    const fx = new E.DeckFx(rate), L = new Float32Array(rate * 3), R = new Float32Array(rate * 3), t1 = 4096, t2 = t1 + 8820;
+    fx.set({ p: 22, x: 0.44, y: 1, on: true, bpm: 120 });
+    L[t1] = R[t1] = 1;
+    run(fx, L.subarray(0, t1 + 4096), R.subarray(0, t1 + 4096));
+    fx.set({ on: false });
+    L[t2] = R[t2] = 1;
+    run(fx, L.subarray(t1 + 4096), R.subarray(t1 + 4096));
+    let at = 0, pk = 0, e2 = 0;
+    for (let i = t1 + 20000; i < t1 + 24000; i++) if (Math.abs(L[i]) > pk) { pk = Math.abs(L[i]); at = i - t1; }
+    for (let i = t2 + 22050 - 300; i < t2 + 22050 + 300; i++) e2 = Math.max(e2, Math.abs(L[i]));
+    ok(Math.abs(at - 22050) <= 2 && pk > 0.5 && e2 < 1e-3 && L[t2] === 1,
+      `deck fx: DELAY at 120 BPM, 1/4: the echo ${at} samples on; released, the next hit passes dry, not echoed`);
+  }
+  {
+    const fx = new E.DeckFx(rate), [L, R] = sig();
+    fx.set({ p: 31, x: 0, y: 1, on: true });
+    run(fx, L.subarray(0, rate / 2), R.subarray(0, rate / 2));
+    fx.set({ on: false });
+    const z = new Float32Array(rate * 15), z2 = new Float32Array(rate * 15);
+    let quiet = -1;
+    for (let i = 0; i < z.length; i += 128) {
+      fx.process(z.subarray(i, i + 128), z2.subarray(i, i + 128));
+      if (quiet < 0 && !fx.busy()) quiet = i;
+    }
+    const en = (s, e) => { let v = 0; for (let i = s; i < e; i++) v += z[i] * z[i]; return v; };
+    const e1 = en(rate * 0.1, rate * 0.6), e2 = en(rate, rate * 1.5);
+    ok(e1 > 0 && e2 < e1 && z.every(Number.isFinite) && quiet > 0 && z.subarray(quiet + 128).every((v) => v === 0),
+      `deck fx: REVERB (HALL) released: the tail decays, idle after ${(quiet / rate).toFixed(1)} s, then silent`);
+  }
+  {
+    const fx = new E.DeckFx(rate), L = sine(220), R = L.slice();
+    fx.set({ p: 18, x: 1, y: 0.5, on: true });
+    run(fx, L, R);
+    const hz = (o) => { let c = 0; for (let i = rate / 2 + 1; i < rate; i++) if (o[i - 1] < 0 && o[i] >= 0) c++; return c * 2; };
+    ok(Math.abs(hz(L) / 440 - 1) < 0.1 && Math.abs(hz(R) / 220 - 1) < 0.1, `deck fx: PITCH SHIFT, X right: L an octave up (${hz(L)} Hz), R at the centre unison (${hz(R)} Hz)`);
   }
 }
 async function editorV13() {
@@ -2072,6 +2180,7 @@ editorLivePro();
 await editorSongFile();
 await editorV13();
 await editorV14();
+editorDeckFx();
 editorTabs();
 editorIcons();
 samplesMatch();

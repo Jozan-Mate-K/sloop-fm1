@@ -69,7 +69,7 @@ The 11 black keys are F#3, G#3, A#3, C#4, D#4, F#4, G#4, A#4, C#5, D#5, F#5. The
 
 - **New since 2.8.5: knob macros.** Each track has four macros; each moves up to two sound parameters at once, by an amount up or down (± %, as on ENV DEST and LFO DEST). Set them on **EDIT → MACRO 1–4** (after VOICE 2), play them with **KNOB 1–4 on the visualiser** (where the knobs did nothing). They add to your values and overwrite none; their positions stay when you leave. A corner in the selected track's colour shows whose macros the knobs play, and a 13th visualiser style, **MACROS**, shows them all. They are kept in user presets and in the project; a factory preset, INIT or another engine clears them. See [Knob macros](#knob-macros).
 - **New since 2.8.5: name your user presets on the FM-1.** SAVE → USER → SAVE opens the name: KNOB 1 the position, KNOB 2 the letter (A–Z, 0–9, a blank), KNOB 4 saves, KNOB 3 goes back. A track playing a user preset keeps its name after a power-off (it read *808 BOOM* before). See [Name a user preset](#name-a-preset).
-- **New since 2.8.5: the song deck.** The FM-1 is now also a **USB audio output**: what a computer or phone plays into it comes out of the FM-1, with your music. The editor's new **DECK** page plays your songs into it in time with the FM-1: the BPM and beats found by themselves, the song stretched to the FM-1's tempo (or the FM-1 set to the song's), a start on the FM-1's next bar, loops and 8 hot cues. See [USB audio output](#usb-audio-out) and [DECK](#deck). To make room in the flash for it, the one-shot samples are 0.85 s instead of 1 s: UP BASS, VIBES, DEEP BASS and VIBE HAZE end a little sooner.
+- **New since 2.8.5: the song deck.** The FM-1 is now also a **USB audio output**: what a computer or phone plays into it comes out of the FM-1, with your music. The editor's new **DECK** page plays your songs into it in time with the FM-1: the BPM and beats found by themselves, the song stretched to the FM-1's tempo (or the FM-1 set to the song's), a start on the FM-1's next bar, loops, 8 hot cues and a KAOSS PAD-style FX pad on the song. See [USB audio output](#usb-audio-out) and [DECK](#deck). To make room in the flash for it, the one-shot samples are 0.85 s instead of 1 s: UP BASS, VIBES, DEEP BASS and VIBE HAZE end a little sooner.
 - **A NOTES editor: a piano roll for the synth tracks.** Tap **SEQ** on a synth track for the pattern as a piano roll, and write and edit notes step by step: KNOB 1 the notes (a chord's one by one), KNOB 2 the pitch, KNOB 3 the length, KNOB 4 the force; PRESETS zooms, EDIT deletes. Hold **OCT+** on a step for its **sheet** — SLIDE, NUDGE, FILL, MOVE, COPY, DELETE. See [The step sequencer](#10-the-step-sequencer-steps-nudge-locks-fills).
 - **The same per-step sheet on the DRUMS grid.** Hold **OCT+** on a drum step for RATCHET, NUDGE, FILL, MOVE, COPY, DELETE — the groove, shaped step by step. See [The step sequencer](#10-the-step-sequencer-steps-nudge-locks-fills).
 - **The playing section on the main screen.** The TRACKS screen shows which section — **A to D** — is playing, in its own colour. See [The screens](#15-the-screens).
@@ -1287,9 +1287,21 @@ USB audio output the page says *this FM-1 firmware has no USB audio output*.
   phone's own output goes to the FM-1 over USB.
 - **Status**: *the FM-1 receives: 48 kHz, 12 ms buffered* while the sound reaches it; *the FM-1 is open and waits for sound*, or
   *nothing reaches the FM-1*.
+- **FX pad** (between the deck and the songs list): a KAOSS PAD-style effect on the song only, before the deck's **low cut** and
+  **level** (the FM-1's effects and MASTER still stay off the song). Pick one of the KAOSS PAD's programs 1–50 (filters,
+  distortion, phasers, flangers, pitch shift, tremolo, delays and echoes, reverbs, ring mod, pans…) in the list or with **‹ ›**;
+  under the pad, what X and Y do in it. The effect works while a finger (or the mouse) is on the pad: X across, Y up and down. Let
+  go: delays, echoes and reverbs ring out their tail (no new sound goes in), the other effects go back to the dry song. With the
+  keyboard, focus the pad: the arrow keys move the point, and the effect works while one is held.
+  - **HOLD**: the effect stays at the last point when the finger lifts; touch again to move it. HOLD off: the effect stops when the finger lifts.
+  - **map**: 6 keys. Tap an empty key: it keeps the program (and, with HOLD on and a point held, that point). Tap a kept key: its
+    program comes back (with a point, HOLD goes on and the effect starts there at once). A **long press** (or Shift-click, right-click) keeps
+    the current program there instead.
+  - Delay times follow the tempo the deck plays: 8 zones on X (1/16, 1/8, dotted 1/8, 1/4, dotted 1/4, 1/2, 3/4, 1 bar). Stepped
+    effects step on the tempo too (STEP PHASER: 1/4 to 1/32 by X; the others: 1/16). LFO speeds are free.
 
 Cues, loops, tempo fixes and the bar's start stay in this browser, per song; the deck's settings (sync, quantize, level, latency…)
-stay too. The deck works in
+and the FX pad's (program, HOLD, map keys) stay too. The deck works in
 Chrome or Edge on a computer (the output list needs them), and in Chrome or the SLOOP app on Android.
 
 <a id="your-theme"></a>**Your theme (2.7).** The editor's **Theme** page makes the FM-1's screen your own, with or without the FM-1 connected:
